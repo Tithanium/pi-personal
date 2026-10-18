@@ -1,0 +1,102 @@
+I have everything needed. Both sub-asks are fully served by the concept file and the source docstring.
+
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_fedoo\okf (index.md 2026-10-15, log.md 2026-10-16)
+
+## What `fd.weakform.StressEquilibrium` is for
+
+It is the **mechananical equilibrium weak form for solids** — the virtual-work statement that the internal (stress) forces balance the external loads over the body. It is the weak form you pass to `fd.Assembly` for a solid-structure problem, then to a problem solver (linear, or `fd.problem.NonLinear` / `NonLinearNewmark` for nonlinear runs).
+
+Source docstring (the bundle's source of truth), `Code_source_fedoo/fedoo/weakform/stress_equilibrium.py:17-18`:
+
+> ```python
+> class StressEquilibrium(WeakFormBase):
+>      """Mechanical equilibrium equation for solids.
+> ```
+
+Key properties stated right under it (same file, lines 20-33):
+
+- **Solid, 3D or 2D** — *"This weak form can be used for solid in 3D or using a 2D plane assumption (plane strain or plane stress)."* (line 21-22)
+- **Initial stress** — *"Include initial stress for non linear problems or if defined in the associated assembly."* (line 23-24)
+- **Geometric nonlinearity** — *"This weak form accepts geometrical non linearities if simcoon is installed. (nlgeom should be in {True, 'UL', 'TL'}. In this case the initial displacement is also considered and several different corotational formulation may be used by setting the corate attribute."* (line 25-28)
+- **Volumetric locking** — *"For nearly incompressible material, a method to avoid the volumetric locking should be selected with the incompressibility attribute."* (line 29-30)
+- **Geometric stiffness** — *"The consistent geometric stiffness is enabled automatically for finite-strain tangent conversion. Set ``geometric_stiffness`` explicitly to override that default."* (line 31-33)
+
+Constructor signature (fedoo 1.0.1), `stress_equilibrium.py:64-72`:
+
+```python
+def __init__(self, constitutivelaw, incompressibility=None,
+             convert_tangent=True, name="", nlgeom=None, space=None):
+```
+
+So `StressEquilibrium` = the residual + tangent (stiffness) machinery for a solid: it builds the strain operator, calls the constitutive law, assembles the stress/tangent, and (optionally) adds the initial-stress geometric term. It is the weak form you choose for elasticity/plasticity/finite-strain solid problems, as opposed to `BeamEquilibrium` (beams) or `PlateEquilibrium` (plates/shells).
+
+## What the `nlgeom` parameter does
+
+`nlgeom` switches the weak form from **small-displacement linear kinematics to finite-strain (geometrically nonlinear) kinematics**, and selects *which* finite-strain reference frame is used.
+
+Accepted values and meaning, from the parameter docstring (`stress_equilibrium.py:50-58`):
+
+> ```
+> nlgeom: bool, 'UL' or 'TL', optional
+>     If True, the geometrical non linearities are activate based on the
+>     updated lagrangian method. This parameters is used only in the
+>     context of NonLinearProblems such as fedoo.problem.NonLinearStatic
+>     or fedoo.problem.NonLinearNewmark.
+>     If nlgeom == 'UL' the updated lagrangian method is used (same as True).
+>     If nlgeom == 'TL' the total lagrangian method is used.
+>     If not defined, the problem.nlgeom parameter is used instead.
+> ```
+
+And the attribute docstring, which adds the "update the mesh" vs "initial mesh" distinction (`stress_equilibrium.py:93-100`):
+
+> ```
+> self.nlgeom = nlgeom
+> """Method used to treat the geometric non linearities.
+>     * Set to False if geometric non linarities are ignored.
+>     * Set to True or 'UL' to use the updated lagrangian method (update the mesh)
+>     * Set to 'TL' to use the total lagrangian method (base on the initial mesh with initial displacement effet)
+> """
+> ```
+
+The expected set is exactly `{True, 'UL', 'TL'}`, with `None` = linear kinematics — confirmed by the concept summary, `concepts/stress-equilibrium-nlgeom.md:16-23`:
+
+> - `nlgeom=None` (default) — small-displacement / linear kinematics.
+> - `nlgeom=True` — activate geometrical nonlinearities using the **updated Lagrangian** (UL) method. Equivalent to `nlgeom="UL"`.
+> - `nlgeom="UL"` — updated Lagrangian (same as `True`).
+> - `nlgeom="TL"` — total Lagrangian.
+> - The expected values are exactly `{True, 'UL', 'TL'}`.
+
+**Concrete behavioral differences between the modes** (all from `stress_equilibrium.py`):
+
+- **`None`/`False` (linear):** no deformation-gradient tracking; strain comes from the linear `op_strain()`. The `corate` attribute has *no effect* in this mode (`stress_equilibrium.py:868` — *"if nlgeom is False, this property has no effect."*).
+- **`True`/`'UL'` (updated Lagrangian):** the mesh is updated to the deformed configuration at the start of each increment, and residual/tangent are evaluated on the *current* config. `stress_equilibrium.py:542-545`:
+  > ```python
+  > if assembly._nlgeom == "UL":
+  >     # if updated lagragian method
+  >     # -> update the mesh and recompute elementary op
+  >     assembly.set_disp(pb.get_disp())
+  > ```
+  The tangent converted is the **Lie (Truesdell) spatial tangent**, consistent with the Cauchy-stress residual plus the initial-stress geometric term (`stress_equilibrium.py:631-639`). Because that spatial tangent is not major-symmetric, `assume_sym` is set to `False` for UL+`convert_tangent` (`stress_equilibrium.py:352`).
+- **`'TL'` (total Lagrangian):** everything is referenced to the **initial** mesh and the *initial displacement* is included in the strain. `stress_equilibrium.py:137-139`:
+  > ```python
+  > if assembly._nlgeom == "TL":  # add initial displacement effect
+  >     eps = self.space.op_strain(assembly.sv["DispGradient"])
+  >     initial_stress = assembly.sv["PK2"]
+  > ```
+  The residual is fed by the second Piola–Kirchhoff stress `PK2` (refreshed each step, `stress_equilibrium.py:579-582`), and the tangent is the material `dS/dE` (`stress_equilibrium.py:621-628`). The consistent F-bar incompressibility tangent is *not* available for TL (`stress_equilibrium.py:443`, `"the total-Lagrangian formulation is used"`).
+
+**When it matters / requirements** (`concepts/stress-equilibrium-nlgeom.md:25-35`):
+
+- It is **only meaningful inside a nonlinear problem** (`fd.problem.NonLinear`, `fd.problem.NonLinearNewmark`); it has no effect on a linear problem.
+- The finite-strain formulation **requires the external simcoon library** to be installed (consistent with the source guard `from simcoon import ...` at `stress_equilibrium.py:14`).
+- When active, the **initial displacement is also considered**, and several **corotational formulations** can be chosen via the `corate` attribute (`log_r` default, plus `log`, `jaumann`, `green_naghdi`/`gn`, … — `stress_equilibrium.py:102-107`, `851-868`). `corate` is a *weak-form* attribute, not a material attribute.
+- **`geometric_stiffness`** is auto-enabled for finite-strain tangent conversion and disabled otherwise; set it explicitly to override. `stress_equilibrium.py:355-357`:
+  > ```python
+  > # The initial-stress term completes the consistent TL/UL tangent.
+  > if self.geometric_stiffness is None:
+  >     self.geometric_stiffness = bool(assembly._nlgeom and self.convert_tangent)
+  > ```
+
+**Fallback to the problem-level flag:** if `nlgeom=None` is passed to the weak form, the value is inherited from the problem — `stress_equilibrium.py:58` (*"If not defined, the problem.nlgeom parameter is used instead."*) and resolved in `initialize` via `self._initialize_nlgeom(assembly, pb)` → `self.nlgeom = assembly._nlgeom` (`stress_equilibrium.py:339-341`). See the companion `concepts/nonlinear-problem.md` tour for the `problem.NonLinear(assembly, nlgeom=False, ...)` side of that relationship.
+
+**Verified working example** (`concepts/stress-equilibrium-nlgeom.md:37-41`): running `Exemples_fedoo/01-simple/simple_cantilever_beam_3D_model_nlgeom.py` on fedoo 1.0.1 with `StressEquilibrium("ElasticLaw", nlgeom=True)` + `problem.NonLinear` + `pb.nlsolve(dt=0.2)` converged in 5 adaptive time steps for an imposed tip displacement `DispY = -500` mm.

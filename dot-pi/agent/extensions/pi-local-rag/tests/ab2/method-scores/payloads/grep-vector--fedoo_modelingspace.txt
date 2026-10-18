@@ -1,0 +1,233 @@
+# How to create a ModelingSpace for 2D plane and 3D problems in fedoo
+
+## 1. The class and its exact signature
+
+Source of truth: `Code_source_fedoo/fedoo/core/modelingspace.py:4` — `class ModelingSpace:` with:
+
+```python
+def __init__(self, dimension, name="Main"):
+```
+
+- Public API surface: `fedoo/__init__.py:23` exports `ModelingSpace` (so `import fedoo as fd` gives you `fd.ModelingSpace`), and it is listed in `okf/documentation/index.md:78` among the public API names.
+- Verified signature (fedoo 1.0.1), from `okf/concepts/user-weakform.md:26`: `fd.ModelingSpace` | `ModelingSpace(dimension, name='Main')`.
+
+## 2. What `dimension` may be (2D plane vs 3D)
+
+From the docstring, `Code_source_fedoo/fedoo/core/modelingspace.py:16-22`:
+
+```
+dimension: str in ['2D', '3D', '2Dplane' or '2Dstress']
+    Type of modeling space.
+    * '2D' or '2Dplane': general 2D problems, with default coordinates 'X' and 'Y' and plane strain assumption
+    * '3D' for 3D problems with default coordinates 'X', 'Y' and 'Z'
+    * '2Dstress': same as '2D' but using plane stress assumption for mechanical problems
+    * '2Daxi': same as '2D' but using axisymmetric assumption for mechanical problems
+```
+
+The constructor enforces this (modelingspace.py:33-43): `dimension` must be a string; `"2D"` is normalized to `"2Dplane"`; the only accepted values are `"3D"`, `"2Dplane"`, `"2Dstress"`, `"2Daxi"` (else an assertion: `"Dimension must be '2D', '3D', 2Dplane', '2Dstress' or '2Daxi'"`).
+
+Coordinates set automatically (modelingspace.py:66-73): every space gets `new_coordinate("X")` and `new_coordinate("Y")`; a 3D space additionally gets `new_coordinate("Z")` and `self.__ndim = 3`; the 2D variants get `self.__ndim = 2`. The class also exposes an `is_axisymmetric` property (modelingspace.py:88-90): `True if this ModelingSpace uses the 2Daxi axisymmetric assumption` (`self._dimension == "2Daxi"`), and a `get_dimension()` method (modelingspace.py:78-84) returning `'2Dplane'` / `'3D'` / `'2Dstress'`.
+
+So, for the user's exact asks:
+
+- **2D plane**: `fd.ModelingSpace("2D")` (equivalently `"2Dplane"`) — default coordinates `X`, `Y`, plane-strain assumption for mechanics.
+- **3D**: `fd.ModelingSpace("3D")` — default coordinates `X`, `Y`, `Z`.
+- **2D plane stress** (common alternative for planar mechanical problems): `fd.ModelingSpace("2Dstress")`.
+- **2D axisymmetric**: `fd.ModelingSpace("2Daxi")`.
+
+## 3. The `name` argument — multiple modeling spaces
+
+`name: str, default = 'Main'`. The docstring example (modelingspace.py:27-30):
+
+```
+Create a new empty 2D modeling space with plane stress assumption
+>>> import fedoo as fd
+>>> fd.ModelingSpace('2Dstress')
+>>> print(fd.ModelingSpace['Main'].ndim)
+```
+
+Each instance is registered in a class dictionary and becomes the *active* space:
+
+- `ModelingSpace._active = self; ModelingSpace.__dic[name] = self` (modelingspace.py:46-47)
+- Access by name via `ModelingSpace["Name"]` (modelingspace.py:74-75, `__class_getitem__`)
+- `make_active()` (modelingspace.py:92-94): "Define the modeling space as the active ModelingSpace."
+- `set_active(name)` (modelingspace.py:96-105): "Static method. Define the active ModelingSpace from its name." — accepts a `ModelingSpace` instance or a name string, otherwise raises `NameError`
+- `get_active()` (modelingspace.py:107-113): returns the active space, asserting `"You must define a ModelingSpace for your problem."`
+- `get_all()` (modelining…:115-117): "Return a dict containing all the defined ModelingSpace"
+
+Real multi-space usage (macro/micro FE²), `Exemples_fedoo/FE2/FE2.py:6-7`:
+
+```python
+fd.ModelingSpace("2Dplane", "macro_space")
+fd.ModelingSpace("3D", "micro_space")
+```
+
+The `__main__` demo in modelingspace.py:394-398 shows both named spaces coexisting:
+
+```python
+space = ModelingSpace("3D", name="my space")
+print(ModelingSpace.get_active().name)
+another_space = ModelingSpace("2Dplane")
+print(ModelingSpace.get_all())
+print(ModelingSpace["my space"].ndim)
+```
+
+Note in `okf/concepts/user-weakform.md:35-37`: "In `derivative(u, x, ...)`, `u` is the variable name and `x` the coordinate (`"X"`/`"Y"`)."
+
+## 4. Official Quick Start guidance (2D plane vs 3D)
+
+`Documentation_technique/Quick_Start.rst:32-37`:
+
+```
+In fedoo, most of objects are associated to a modeling space. The modeling space is a space in which the variables and coordinates are created. 
+The dimension of the modeling space car be '3D' or '2D' (for planar problem). The dimension of the space may also be set to '2Dstress' for planar problem based on the plane stress assumption.
+
+    fd.ModelingSpace("3D")
+```
+
+It is step 2 ("Define the space dimension") of the 8-step workflow (`Quick_Start.rst:7-14`), confirmed by `okf/documentation/index.md:25`: "quick_start.html - 8-step workflow: import, ModelingSpace, mesh, weak forms, Assembly, Problem + solver, solve, post-process."
+
+## 5. Example scripts demonstrating each variant
+
+**2D plane (user weak form / Poisson)** — `Exemples_fedoo/01-simple/poison_eq.py:9-18`:
+
+```python
+###############################################################################
+# Define a modeling space and add a variable "U" to this space
+# A "2D" problem include by default the coordinates "X" and "Y".
+space = fd.ModelingSpace("2D")
+U = space.new_variable("U")
+...
+dU_dX = space.derivative("U", "X")
+dU_dY = space.derivative("U", "Y")
+wf = fd.WeakForm(dU_dX.virtual * dU_dX + dU_dY.virtual * dU_dY, name="Poisson Equation")
+```
+
+Same pattern in `Documentation_technique/user_problems.rst:33-52`:
+
+```python
+    space = fd.ModelingSpace("2D")
+    space.new_variable("U")
+    dU_dX = space.derivative("U", "X")
+    dU_dY = space.derivative("U", "Y")
+    equation = dU_dX.virtual * dU_dX + dU_dY.virtual * dU_dY
+    weakform = fd.WeakForm(equation)
+    mesh = fd.mesh.rectangle_mesh()
+    assembly = fd.Assembly.create(weakform, mesh)
+    problem = fd.problem.Linear(assembly)
+```
+
+Also fluid examples: `Exemples_fedoo/user_equation/recirculating_flow.py:6` and `fluid_mechanics.py:4` — `space = fd.ModelingSpace("2D")`; and `navier_stokes.py:186` — `space = fd.ModelingSpace("2D")` (with a `2Daxi` branch at line 163: `if self.space._dimension == "2Daxi":`).
+
+**3D** — `Exemples_fedoo/01-simple/simple_cantilever_beam_3D_model.py:26`:
+
+```python
+fd.ModelingSpace("3D")
+
+# Material definition
+fd.constitutivelaw.ElasticIsotrop(200e3, 0.3, name="ElasticLaw")
+wf = fd.weakform.StressEquilibrium("ElasticLaw")
+assembly = fd.Assembly.create(wf, mesh, "hex8")
+pb = fd.problem.Linear(assembly)
+```
+
+Other 3D examples: `01-simple/simple_cantilever_beam_3D_model_nlgeom.py:10`, `01-simple/spherical_shell_compression.py:36`, `01-simple/modal_analysis.py:32`, `01-simple/visualization.py:30`, `FE2/test_fe2.py:10`, `dynamique/multi_mesh_dynamic_contact.py:81`, `poromechanics/terzaghi_1d.py:35`, and contact (`contact/ogc/punch_indentation.py:21`, `contact/ipc/indentation_3d.py:34`, `contact/ipc/gyroid_compression.py:19`).
+
+**2D plane stress** — `Exemples_fedoo/01-simple/Plate_with_hole_in_tension.py:12`:
+
+```python
+# Define 2d modeling space using plane stress assumption
+fd.ModelingSpace("2Dstress")
+```
+
+Also `heterogeneous/heterogeneous_struct.py:21` and `heterogeneous_struct_nl.py:7` (same comment "Here 2D problem with plane stress assumption"), `dynamique/Broberg2D_Dynamic.py:40`, and the four `Documentation_technique/heterogeneous.rst:60,92,123,164` snippets (e.g. line 164: `fd.ModelingSpace("2Dstress") ` right after the mesh merge, comment "Define the Modeling Space - Here 2D problem with plane stress assumption.").
+
+**2D plane strain (explicit)** — `Exemples_fedoo/homogenization/periodic_homogenization.py:12-14` and `periodic_homogenization_from_scratch.py:20-22`:
+
+```python
+if dim == 2:
+    fd.ModelingSpace("2Dplane")
+else:
+    fd.ModelingSpace("3D")
+```
+
+**2D axisymmetric** — `Exemples_fedoo/contact/ipc/tube_compression_ipc.py:21`:
+
+```python
+fd.ModelingSpace("2Daxi")
+mesh = fd.mesh.rectangle_mesh(5, 240, 23, 25, 0, 180)
+```
+
+**2D contact** — `Documentation_technique/boundary_conditions.rst:422,528` (`fd.ModelingSpace("2D")` for penalty and IPC disk-rectangle contact) and `:575` (`fd.ModelingSpace("3D")` for 3D IPC self-contact).
+
+## 6. What the space enables once created (2D vs 3D operators)
+
+The space drives the symbolic operators, so the choice of dimension matters beyond bookkeeping. From `Code_source_fedoo/fedoo/core/modelingspace.py`:
+
+- `derivative(u, x=0, ordre=1, decentrement=0, vir=0)` (modelingspace.py:215-224) — "Return a simple DiffOp containing only a derivative."
+- `variable(u)` (modelingspace.py:226-231) — "Return a simple DiffOp containing only the given variable."
+- `new_vector(name, list_variables)` (modelingspace.py:196-201): "Define a vector name from a list Of Variables. **3 variables are required in 3D and 2 variables in 2D.** In listOfVariales, the first variable is assumed to be associated to the coordinate 'X', the second to 'Y', and the third to 'Z'"
+- `op_grad_u()` (modelingspace.py:241-253): in 3D builds the full 3×3 gradient of `DispX/DispY/DispZ` over `["X","Y","Z"]`; in 2D builds 2×2 over `["X","Y"]` padded with zero rows/columns:
+
+```python
+if self.ndim == 3:
+    return [
+        [self.derivative(namevar, namecoord) for namecoord in ["X", "Y", "Z"]]
+        for namevar in ["DispX", "DispY", "DispZ"]
+    ]
+else:
+    return [
+        [self.derivative(namevar, namecoord) for namecoord in ["X", "Y"]] + [0]
+        for namevar in ["DispX", "DispY"]
+    ] + [[0, 0, 0]]
+```
+
+- `op_div_u()` (modelingspace.py:262-271): 3D → `derivative("DispX","X") + derivative("DispY","Y") + derivative("DispZ","Z")`; 2D → the X/Y terms only.
+- `op_strain(InitialGradDisp=None)` (modelingspace.py:273-368): returns 6 slots; in 2D `eps = [du_dx, dv_dy, 0, du_dy + dv_dx, 0, 0]`; the docstring notes (lines 286-291) that "for `2Daxi` problems the hoop term `eps[2] = u_r / r` is patched in by each mechanical weakform's `get_weak_equation` … using `assembly.sv["_R_gausspoints"]`" and that "for plane stress (`2Dstress`) … the constitutive law may compute a nonzero out-of-plane ε_zz when enforcing the plane-stress condition σ_zz = 0."
+- `op_disp()` (modelingspace.py:375-383): 2D → `[variable("DispX"), variable("DispY")]`; 3D → adds `DispZ`.
+- `ndim` property (modelingspace.py:155-157) returns 2 or 3.
+
+`okf/concepts/user-weakform.md:44-66` gives the verified end-to-end 2D workflow (run on fedoo 1.0.1):
+
+```python
+space = fd.ModelingSpace("2D")
+U = space.new_variable("U")
+dU_dX = space.derivative("U", "X")
+dU_dY = space.derivative("U", "Y")
+wf = fd.WeakForm(dU_dX.virtual * dU_dX + dU_dY.virtual * dU_dY, name="Poisson Equation")
+mesh = fd.mesh.rectangle_mesh()          # 121 nodes, 100 quad4 elements
+fd.Assembly.create(wf, mesh, name="assembly")
+pb = fd.problem.Linear("assembly")
+pb.bc.add("Dirichlet", "left", "U", 0)
+pb.bc.add("Dirichlet", "right", "U", 1)
+pb.solve()
+```
+
+with signature table (user-weakform.md:25-30): `ModelingSpace(dimension, name='Main')`, `new_variable(name)`, `derivative(u, x=0, ordre=1, decentrement=0, vir=0)`, `WeakForm(weak_equation, name='', space=None)`.
+
+## 7. Constraints and pitfalls to relay
+
+- `dimension` must be a **string** — the constructor asserts `isinstance(dimension, str)` with message `"The dimension value must be a string: '2D', '3D', '2Dplane' or '2Dstress'."` (modelingspace.py:33-35). So `fd.ModelingSpace(2)` fails even though `okf/concepts/user-weakform.md:33` loosely says "dimension is `"2D"`/`"3D"` (or an integer)" — the source code is the authority: string only.
+- Variable names must not start with `__` (modelingspace.py:176-179): `assert name[:2] != "__", "Names of variable should not begin by '__'"`.
+- Every object (WeakForm, Assembly, Problem, constraints) binds to the **active** ModelingSpace when no `space` argument is passed — e.g. `Main_documentation_fedoo/generated/fedoo.constraint.Contact.html:136-137`: "space (ModelingSpace) – Modeling space associated to the weakform. If None is specified, the active ModelingSpace is considered." `get_active()` asserts `"You must define a ModelingSpace for your problem."` (modelingspace.py:108-110).
+- Creating a second space with the same `name` overwrites the entry in the class dict (`ModelingSpace.__dic[name] = self`, modelingspace.py:47) — hence named spaces like `"macro_space"`/`"micro_space"` in `FE2/FE2.py:6-7`.
+- 2D vs 3D meshes must match the space: 2D spaces pair with `rectangle_mesh`/`quad4`/`hole_plate_mesh`/`disk_mesh`; 3D spaces with `box_mesh(..., elm_type="hex8")` (see `Quick_Start.rst:48` and `simple_cantilever_beam_3D_model.py:8-22`).
+- 2Daxi mechanics notes: `okf/documentation/post-processing.md:172-176` — `fd.post_processing` contains **only** `axi_to_3d` for 2Daxi → 3D, and `DataSet.plot` has **no 2Daxi revolve**.
+
+## 8. Minimal answers to the two sub-asks
+
+**2D plane:**
+```python
+import fedoo as fd
+fd.ModelingSpace("2D")        # = "2Dplane": coordinates X, Y; plane-strain mechanics
+# or, for plane stress:
+fd.ModelingSpace("2Dstress")
+```
+
+**3D:**
+```python
+import fedoo as fd
+fd.ModelingSpace("3D")        # coordinates X, Y, Z
+```
+
+Then declare variables on the active space (`space.new_variable(...)`, `space.new_vector(...)`), build weak forms (builtin `fd.weakform.*` or custom via `fd.WeakForm`), create `fd.Assembly.create(wf, mesh)`, and solve `fd.problem.Linear(...)` — with the mesh built to match the space dimension.

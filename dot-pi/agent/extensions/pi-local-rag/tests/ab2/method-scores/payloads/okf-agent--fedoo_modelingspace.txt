@@ -1,0 +1,71 @@
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_fedoo\okf (index.md 2026-10-15, log.md 2026-10-16)
+
+## Constructor + dimension options (2D vs 3D)
+
+From `okf/concepts/user-weakform.md` (Verified signatures, fedoo 1.0.1):
+
+```
+| `fd.ModelingSpace` | `ModelingSpace(dimension, name='Main')` |
+| `ModelingSpace.new_variable` | `new_variable(name)` |
+| `ModelingSpace.derivative` | `derivative(u, x=0, ordre=1, decentrement=0, vir=0)` |
+```
+
+- "dimension is `"2D"`/`"3D"` (or an integer); a 2D space carries the coordinates `X`, `Y` by default." — `okf/concepts/user-weakform.md:35`
+- "In `derivative(u, x, ...)`, `u` is the variable name and `x` the coordinate (`"X"`/`"Y"`)." — `okf/concepts/user-weakform.md:38`
+- The public API exposes `fd.ModelingSpace` — `okf/documentation/index.md:78`
+
+The full set of dimension strings used across the verified examples (grep over the bundle):
+
+| String | Meaning | Verified usage example |
+|---|---|---|
+| `"2D"` | 2D plane (plane strain) | `fd.ModelingSpace("2D")` — `okf/examples/poisson-equation.md:21` ("2D space with coordinates X and Y"); `okf/examples/rigid-tie.md:32` ("plane-strain 2D space"); `okf/examples/westergaard-sinusoidal.md:28` |
+| `"2Dstress"` | 2D plane stress | `okf/examples/broberg2d.md:33`; `okf/examples/plate-with-hole.md:15` ("2D plane stress plate with a hole in tension: `fd.ModelingSpace("2Dstress")`"); `okf/examples/periodic-bc-2d.md:33` ("plane-stress 2D space") |
+| `"2Dplane"` | 2D plane strain | `okf/concepts/nonlinear-problem.md:85` — `fd.ModelingSpace("2Dplane")  # or "2Dstress" for plane stress`; `okf/examples/FE2.md:16` ("Uses two ModelingSpaces (`fd.ModelingSpace("2Dplane", "macro_space")` …)") |
+| `"2Daxi"` | 2D axisymmetric | `okf/examples/hertz-axisymmetric.md:26` ("— 2D axisymmetric space"); `okf/examples/models-axisymmetric.md:14` ("inflates a thick-walled annulus in `fd.ModelingSpace("2Daxi")` (the symmetry axis is Y in 2D, i.e. r = X column)") |
+| `"3D"` | 3D | `okf/examples/i-shape-beam.md:38` ("3D linear static problem: `fd.ModelingSpace("3D")`"); `okf/examples/indentation-3d.md:37`; `okf/examples/punch-indentation.md:30` |
+
+Gotcha noted in the bundle: a script comment calling `2Dplane` "plane stress" is wrong — `okf/examples/FE2.md:45-46` ("the "plane stress" comment in the script is wrong — `2Dplane` is plane strain"), corroborated by `okf/examples/periodic-bc-2d.md:15` which explicitly picks `"2Dstress"` for the plane-stress case.
+
+## Minimal 2D example (coordinates X, Y)
+
+Verified end-to-end recipe from `okf/concepts/user-weakform.md` (Minimal Poisson example) and `okf/examples/poisson-equation.md`:
+
+```python
+import fedoo as fd
+
+space = fd.ModelingSpace("2D")
+U = space.new_variable("U")
+
+dU_dX = space.derivative("U", "X")
+dU_dY = space.derivative("U", "Y")
+wf = fd.WeakForm(dU_dX.virtual * dU_dX + dU_dY.virtual * dU_dY,
+                 name="Poisson Equation")
+
+mesh = fd.mesh.rectangle_mesh()          # 121 nodes, 100 quad4 elements
+fd.Assembly.create(wf, mesh, name="assembly")
+pb = fd.problem.Linear("assembly")
+pb.bc.add("Dirichlet", "left", "U", 0)
+pb.bc.add("Dirichlet", "right", "U", 1)
+pb.solve()
+```
+
+Supporting details: `okf/examples/poisson-equation.md:40-41` — "`space=None)`, `ModelingSpace.derivative(u, x=0, ordre=1, decentrement=0, vir=0)`, `ModelingSpace.new_variable(name)`"; verification: run of `Exemples_fedoo/01-simple/poison_eq.py` on fedoo 1.0.1 gives `U` min 0.0 / max 1.0.
+
+## 3D example
+
+From `okf/examples/i-shape-beam.md:38` (3-point bending, 3D solid):
+
+```
+3D linear static problem: fd.ModelingSpace("3D"),
+ElasticIsotrop(200e3, 0.3), weakform.StressEquilibrium,
+fd.problem.Linear
+```
+
+The same workflow generalizes: create `fd.ModelingSpace("3D")`, add the variables, build the weak form (e.g. `fd.weakform.StressEquilibrium(material)`), then `fd.Assembly.create(wf, mesh, name=...)` and a `fd.problem.Linear`/`NonLinear` — per the 8-step quick-start map in `okf/documentation/index.md:25` ("import, ModelingSpace, mesh, weak forms, Assembly, Problem + solver, solve, post-process").
+
+## Practical constraints tied to the space
+
+- Plate/shell weak forms need a 3D space: `okf/examples/spherical-shell.md:29` — "`fd.ModelingSpace("3D")` - required before assembling plate/shell weak forms" (see also `okf/concepts/plate-shell-elements.md`: `PlateEquilibrium` is 6 DOF/node, 3D space required; laminate stiffness uses the plane-stress 3×3 sub-matrix `get_elastic_matrix("2Dstress")` — `okf/concepts/plate-shell-elements.md:78,104`).
+- `ElastoPlasticity` has no plane-stress support: `okf/concepts/j2-plasticity-constitutive-laws.md:152-154` — "`get_elastic_matrix("2Dstress")` raises `NotImplementedError`. For plane stress / through-thickness shell plasticity use a Simcoon law".
+- 2Daxi convention: `okf/examples/models-axisymmetric.md:62-63` — "2Daxi convention **r = X, z = Y** — radial BCs use `DispX` on the `left`/`right` sets (r = A / r = B)".
+- 2D rigid modes: `okf/concepts/nonlinear-problem.md:107` — `pb.bc.add("Dirichlet", bl, "Disp", 0)` with comment "remove 3 rigid modes in 2D".

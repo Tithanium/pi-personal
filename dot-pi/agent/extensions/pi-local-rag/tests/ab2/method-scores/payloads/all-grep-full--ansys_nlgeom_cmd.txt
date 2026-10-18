@@ -1,0 +1,155 @@
+I have exhaustive coverage across the command reference, guides, theory, and examples. Here is the payload.
+
+---
+
+# NLGEOM,ON — Command Reference & Behavior (ANSYS Mechanical APDL)
+
+## 1. Core definition (Command Reference)
+
+`Main_documentation_ANSYS/Ansys_Mechanical_APDL_Command_Reference.txt:51992` (the `NLGEOM` entry, p. 1273):
+
+```
+NLGEOM,Key
+Includes large-deflection effects in a static or full transient analysis.
+SOLUTION (p.38):Nonlinear Options (p.40)
+Valid Products: Pro | Premium | Enterprise | PrepPost | Solver | AS add-on
+```
+
+**Syntax/parameter — `Key`:**
+> `Key` "Large-deflection key:"
+> - **OFF** — "Ignores large-deflection effects (that is, a small-deflection analysis is specified). This option is the default."
+> - **ON** — "Includes large-deflection (large rotation) effects or large strain effects, according to the element type."
+
+**Command Default:**
+> "Large-deflection effects are ignored." (`Ansys_Mechanical_APDL_Command_Reference.txt:52009`)
+
+**Notes (verbatim):**
+> "Large-deflection effects are categorized as either large deflection (or large rotation) or large strain, depending on the element type. These are listed (if available) under Special Features in the input data table for each element in the Element Reference. **When large deflection effects are included (NLGEOM (p. 1273),ON), stress stiffening effects are also included automatically.**"
+>
+> "**If used during the solution (/SOLU (p. 1892)), this command is valid only within the first load step.**"
+>
+> "In a large-deflection analysis, pressure loads behave differently than other load types. For more information, see Load Direction in a Large-Deflection Analysis."
+>
+> "The gyroscopic matrix (that occurs due to rotational angular velocity) does not support large-deflection effects. The theoretical formulations for the gyroscopic matrix support small deflection (linear formulation) only."
+>
+> "When large-deflection effects are included in a substructure or CMS transient analysis use pass, the OUTRES (p. 1382) command ignores DSUBres = ALL."
+>
+> "**This command is also valid in PREP7.**"
+
+**Menu Paths:**
+```
+Main Menu>Preprocessor>Loads>Analysis Type>Analysis Options
+Main Menu>Preprocessor>Loads>Analysis Type>Sol'n Controls>Basic
+Main Menu>Solution>Analysis Type>Analysis Options
+Main Menu>Solution>Analysis Type>Sol'n Controls>Basic
+```
+(`Ansys_Mechanical_APDL_Command_Reference.txt:52020–52025`)
+
+**Key facts distilled:**
+- One parameter, `Key`, accepting **OFF** (=0, default) or **ON** (=1). The alias `NLGEOM,1` is used interchangeably in examples (see §6).
+- `NLGEOM,ON` turns on **large-deflection / large-rotation effects** or **large-strain effects**, *depending on the element type*.
+- It is valid in **static** and **full transient** analyses; valid in `/SOLU` (first load step only) and in **PREP7**.
+- **Stress stiffening is automatically included** whenever NLGEOM is ON.
+
+## 2. What the ON state actually does (Theory Reference)
+
+`Main_documentation_ANSYS/ANSYS_Mechanical_APDL_Theory_Reference.txt` (chapter "Structures with Geometric Nonlinearities"):
+
+- **§3.2.5 Applicable Input** (`:2930`):
+  > "NLGEOM,ON activates large strain computations in those elements which support it. **NLGEOM,ON also activates the stress-stiffening contribution to the tangent matrix.**"
+
+- **§3.2.6 Applicable Output** (`:2935`):
+  > "For elements which have large strain capability, stresses (output as S) are true (Cauchy) stresses in the rotated element coordinate system (the element coordinate system follows the material as it rotates). Strains (output as EPEL, EPPL, etc.) are the logarithmic or Hencky strains, also in the rotated element coordinate system."
+  > (Exception: hyperelastic elements keep original orientations / other strain measures.)
+
+- **§3.3 Large Rotation** (`:2941`): "A large-rotation analysis is performed in a static (ANTYPE,STATIC) or transient (ANTYPE,TRANS) analysis while flagging large deformations (NLGEOM,ON) when the appropriate element type is used."
+
+- **§3.4.5 Stress-stiffening input** (`:3297`):
+  > "In a nonlinear analysis (ANTYPE,STATIC or ANTYPE,TRANS), the stress stiffness contribution is activated and then added to the stiffness matrix. When not using large deformations (NLGEOM,OFF), the rotations are presumed to be small and the additional stiffness induced by the stress state is included. **When using large deformations (NLGEOM,ON), the stress stiffness augments the tangent matrix, affecting the rate of convergence but not the final converged solution.**"
+
+- **§3.5 Spin softening** (`:3318`): one of the criteria to activate spin softening is "Large deformations are active (NLGEOM,ON)."
+
+So the practical effect of `NLGEOM,ON`: element stiffness is recomputed from the **deformed/updated configuration**, large rotations and (for supporting elements) large strains are tracked, and geometric (stress-stiffening) stiffness terms are added to the **tangent matrix**.
+
+## 3. Structural Analysis Guide explanation
+
+`Main_documentation_ANSYS/ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt`:
+
+- **§8.4 Using Geometric Nonlinearities** (`:13045`):
+  > "Small deflection and small strain analyses assume that displacements are small enough that the resulting stiffness changes are insignificant. In contrast, large-strain analyses account for the stiffness changes that result from changes in an element's shape and orientation. **NLGEOM,ON activates large-strain effects supported element types.** The large-strain feature is available in most of the solid elements (including all of the large strain elements), and in most shell and beam elements."
+  >
+  > "The large-strain procedure places no theoretical limit on the total rotation or strain experienced by an element... The procedure requires that strain increments be restricted to maintain accuracy, however, so the total load should be broken into smaller steps."
+
+- **§8.4.1 Stress-Strain** (`:13057`): "In large-strain solutions, all stress-strain input and results are in terms of true stress and true (or logarithmic) strain."
+
+- **§8.4.1.1 Large Deflections with Small Strain** (`:13064`): "This feature is available in all beam and most shell elements, as well as in a number of the nonlinear elements. Issue the NLGEOM,ON command to activate large-deflection effects for those elements that are designed for small strain analysis types that support this feature."
+
+- **§8.4.2 Stress Stiffening** (`:13085`): "For most elements, initial stiffness effects are automatically included when large-deformation effects are activated (NLGEOM,ON)."
+
+- **GUI selection guidance** (§2.2.2.2, `:1614`):
+  > "When setting ANTYPE and NLGEOM, select **Small Displacement Static** if you are performing a new analysis and you want to ignore large deformation effects such as large deflection, large rotation, and large strain. Select **Large Displacement Static** if you expect large deflections (as in the case of a long, slender bar under bending) or large strains (as in a metal-forming problem)."
+
+- **Nonlinear buckling** (§7.2, `:12409`): "A nonlinear buckling analysis is a static analysis with large deflection active (NLGEOM,ON), extended to a point where the structure reaches its limit load or maximum load."
+
+- **Inverse-solving / special case** (`:14450`): "Only static analyses with large-deformation effects enabled (NLGEOM,ON) are supported. The unsymmetric solver (NROPT,UNSYM) is required and the program uses it automatically."
+
+- **Contact + linear perturbation** (`:15952`): "If the base analysis includes contact elements, it is highly recommended that you turn on the large deflection option (NLGEOM,ON). Otherwise, the algorithms that bond the contact interface use the original, undeformed geometry for NLGEOM,OFF, which might lead to an inaccurate solution (or possibly a memory error in the case of linear perturbation eigenvalue buckling) if there is significant deformation in the base analysis."
+
+- **Worked example** (Nonlinear Transient, `:14541`):
+  ```
+  ANTYPE,TRANS
+  LSWRITE                 ! Initial-condition load step
+  NLGEOM,ON               ! Nonlinear geometric effects (large deformations)
+  ```
+
+## 4. Related Command-Reference cross-references (effects & caveats)
+
+- `:33282` — "If you have activated large deflection (NLGEOM,ON), the FSUM command generates the [geometrically updated forces]" (FSUM usage changes).
+- `:10528` / `:11212` — contact/beam behaviors conditional on "(NLGEOM,ON)".
+- `:11287` — some behavior "must be disabled (NLGEOM,OFF)."
+- `:18524` — "NLGEOM,ON) the CORIOLIS command must not be used as any spinning motion applied [to a large-deflection model]" (gyroscopic/Coriolis incompatibility, consistent with the command note).
+- `:24627` — "Large deflection effects are included (NLGEOM,ON) and it is not a modal analysis; then [element reactivation behavior]."
+- `:41842` — "enabled (NLGEOM,ON). The unsymmetric solver (NROPT,UNSYM) is required and the [matrix is]."
+- `:41987` — "(NLGEOM,ON), the sum of reaction forces at the constrained points will be approximately zero" (load-following/geometric stiffness effect).
+- `:70025` — "If large deflection is active (NLGEOM,ON), Mechanical APDL rotates the element component [loads/geometry]."
+- `:88424` — "NLGEOM,ON has been issued." (listed as a prerequisite for a downstream nonlinear feature).
+- `:8471` — a reset command returns "NLGEOM ... and EQSLV ... to their default values."
+- `:2968` — NLGEOM is in the index at p. 1273.
+
+## 5. Other guide mentions (context of where ON is required)
+
+- **Basic Analysis Guide** `:2701`: `nlgeom,on   ! include large-deflection effects for geometrically nonlinear analysis`; `:5333` — NLGEOM is one of the Solution Controls dialog commands (with ANTYPE, TIME, etc.); `:7861` — in a large-deformation analysis (NLGEOM,ON) the element coordinate system is first rotated.
+- **Element Reference** (examples): `:3460` "deflection analysis (NLGEOM,ON) or engineering strains in a small-deflection analysis (NLGEOM,OFF)"; `:43798` "rotations and/or large-strain effects are to be considered, issue NLGEOM,ON. Otherwise, linear behavior is assumed." (e.g., revolute joint elements); `:39849` "Large deflection effects must be turned on (NLGEOM,ON)."
+- **Material Reference** `:2531`: "For large deformation (NLGEOM,ON), the formulation uses Cauchy stress and logarithmic strain."
+- **Contact Technology Guide** `:3050` "The default is finite sliding, except in the case of small deflection (NLGEOM,OFF)"; `:6442` "sliding, set NLGEOM, ON."
+- **Nonlinear Adaptivity Guide** — NLGEOM,ON/OFF supported for both large- and small-deflection NLAD.
+- **Substructuring Guide** `:791`: "For large rotation analyses - turn large deformation effects on (NLGEOM,ON)."
+
+## 6. Example / tutorial scripts that use the command
+
+From `Exemples_ANSYS/` (verbatim lines):
+- `td-21/buckling.dat:153` — `nlgeom,on                          ! Large deflection is activated`
+- `td-52/SequentialEmbankmentCase1.dat:584` — `NLGEOM,ON				!---LARGE DEFORMATION TURNED ON` (with `NROPT,UNSYM` on line 585); `SequentialEmbankmentCase2.dat:660` identical.
+- `td-10/vertebral_body_input.dat:78` — `nlgeom,0` (numeric OFF form).
+- `td-8/nuclear_piping_system.dat:281` — `nlgeom,on		! Non linear geometric effects are turned on`.
+- `td-17/impact_rigid.dat:92`, `impact_elastic.dat:61`, `impact_plastic.dat:69` — `nlgeom,on                           ! Turn on large deflection`.
+- `td-1/partial_prestressed.dat:137` / `full_non_linear.dat:138` — `nlgeom,on						! Turn on large deflection`.
+- `td-9/pressure_vessel.dat:103`, `td-15/tension_torsion.dat:243`, `td-28/fsw.dat:319`, `td-55/inverse_analysis.dat:26` — `nlgeom,on` variants.
+
+The two technology showcase/guide txt files contain dozens of occurrences, e.g.:
+- `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:2128` — `nlgeom,on                    ! Allow large deformation`
+- `...:5133` and `...:5178` — `NLGEOM, ON                ! Activate large deflection`
+- `...:7871` — `nlgeom,on                  ! specifies geometric nonlinearity` (with `:7877` "Rezoning requires a static analysis with geometric nonlinearity (NLGEOM,ON).")
+- `ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt:3374`/`:3419` — `NLGEOM, ON                ! Activate large deflection`
+
+`okf/topics/large-displacement-nlgeom.md` (curated topic page) confirms: `NLGEOM,ON` (alias `NLGEOM,1`) "is the APDL switch that enables large-deflection/large-strain (nonlinear geometry) behavior: element stiffness is recomputed from the deformed configuration and includes geometric stiffness effects... it is required wherever rotations, slenderness effects, buckling margins or large strain matter" and that `NLGEOM,ON`/`NLGEOM,1` "are used interchangeably."
+
+## 7. Bottom-line summary
+
+`NLGEOM,Key` is the **large-deflection (nonlinear geometry) switch** for a static or full transient analysis:
+- `NLGEOM,ON` = include large-deflection/large-rotation (and, for supporting elements, large-strain) effects; `NLGEOM,OFF` (default) = small-deflection/linear geometry.
+- It is set per analysis, valid in PREP7 and (in /SOLU) only in the first load step.
+- **Stress stiffening is automatically included** when ON, and the stress-stiffening terms augment the **tangent matrix**.
+- Requires incremental loading (break loads into substeps); large-strain results are true/Cauchy stress and logarithmic strain in the rotated element frame.
+- Gyroscopic/Coriolis effects are incompatible with NLGEOM,ON.
+- Required (or strongly recommended) for: large-strain/hyperelastic materials, contact with large deformation, nonlinear (post-)buckling, rezoning, and large-rotation joint/beam behavior.

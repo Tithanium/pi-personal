@@ -1,0 +1,114 @@
+I have everything needed. Composing the payload.
+
+# NLGEOM,ON in ANSYS Mechanical APDL
+
+## What it does (authoritative command reference)
+
+From the Command Reference (`Main_documentation_ANSYS/Ansys_Mechanical_APDL_Command_Reference.txt:51992`–`52032`):
+
+> `NLGEOM,Key`
+> **Includes large-deflection effects in a static or full transient analysis.**
+> Menu Path: `SOLUTION: Nonlinear Options`
+
+The Key field is the "Large-deflection key":
+
+| Key | Meaning (verbatim) |
+|---|---|
+| `OFF` | "Ignores large-deflection effects (that is, a small-deflection analysis is specified). This option is the default." |
+| `ON` | "Includes large-deflection (large rotation) effects or large strain effects, according to the element type." |
+
+Command default: "Large-deflection effects are ignored." (i.e., NLGEOM,OFF is the default).
+
+### Notes from the command reference (verbatim, `Ansys_Mechanical_APDL_Command_Reference.txt:52022`–`52032`)
+
+- "Large-deflection effects are categorized as either large deflection (or large rotation) or large strain, depending on the element type. These are listed (if available) under Special Features in the input data table for each element in the Element Reference."
+- **"When large deflection effects are included (NLGEOM,ON), stress stiffening effects are also included automatically."**
+- "If used during the solution (/SOLU), this command is valid only within the first load step."
+- "In a large-deflection analysis, pressure loads behave differently than other load types. For more information, see Load Direction in a Large-Deflection Analysis."
+- "The gyroscopic matrix (that occurs due to rotational angular velocity) does not support large-deflection effects. The theoretical formulations for the gyroscopic matrix support small deflection (linear formulation) only."
+- "When large-deflection effects are included in a substructure or CMS transient analysis use pass, the OUTRES command ignores DSUBres = ALL."
+- "This command is also valid in PREP7."
+
+**Bottom line:** `NLGEOM,ON` (alias `NLGEOM,1`) is the APDL switch that turns the analysis from small-deflection (linear geometry) to geometrically nonlinear — element stiffness is recomputed from the deformed configuration, with large rotations (or large strain, per element type), and stress stiffening is added automatically. It is the required companion for contact, buckling/post-buckling, large-plastic/hyperelastic materials, prestressed modal, rezoning, and hydrostatic-pressure availability.
+
+## Where it's issued and its alias
+
+- Issued in `/SOLU` (first load step only) — or in `/PREP7`. Menu: `Solution > Analysis Type > Analysis Options / Sol'n Controls > Basic`.
+- The okf topic summary (`okf/topics/large-displacement-nlgeom.md:11`) states: "`NLGEOM,ON` (alias `NLGEOM,1`) is the APDL switch that enables large-deflection/large-strain (nonlinear geometry) behavior: element stiffness is recomputed from the deformed configuration and includes geometric stiffness effects (SSAT/KG) so it is required wherever rotations, slenderness effects, buckling margins or large strain matter." Both `NLGEOM,ON` and `NLGEOM,1` appear in example sources and are used interchangeably.
+
+## Typical usage in /SOLU (verified example scripts)
+
+**Buckling / post-buckling with stabilization** — `Exemples_ANSYS/td-21/buckling.dat` (the `/solu` static block):
+```
+/solu                              ! Run static analysis
+antype,static
+nlgeom,on                          ! Large deflection is activated
+pred,on                           ! No prediction occurs
+time,1
+nsubst,100,10000,10
+...
+solve
+```
+(Then a restart with `stabilize,constant,energy`.)
+
+**Contact / brake-squeal static solution** — `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:5130`–`5136`:
+```
+ANTYPE, STATIC            ! Perform static solve
+OUTRES, ALL, ALL
+NROPT, UNSYM              ! Specify unsymmetric Newton-Raphson option
+RESCONTROL,DEFINE,ALL,1   ! Control restart files
+NLGEOM, ON                ! Activate large deflection
+AUTOTS, ON
+TIME, 1.0
+```
+
+**Transient (forming) analysis** — `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:16565`–`16575`:
+```
+antype,4                  ! Transient analysis
+nlgeom,on                 ! Activate large-deformation effects
+timint,off,struc
+nropt,unsym
+```
+Note here: "Recommended for contact elements with high friction coefficients: NROPT,UNSYM" (line 16539).
+
+**Nonlinear transient dynamics (digging arm, finite-deformation + large-rotation)** — `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:10360`–`10362`:
+```
+antype,4                  ! transient analysis
+nlgeom,on                 ! activate large-deformation effects
+trnopt,full,,,,,hht
+```
+
+**Ring-gear forging / rezoning** — `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:7871` and `7877`:
+```
+nlgeom,on                 ! specifies geometric nonlinearity
+...
+Rezoning requires a static analysis with geometric nonlinearity (NLGEOM,ON).
+```
+
+## NLGEOM,OFF usage (for contrast)
+
+`NLGEOM,OFF` is used explicitly when geometric nonlinearity is *not* wanted, e.g. C*-integral / creep analysis (`Exemples_ANSYS/ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt:23951,23966`):
+```
+TIME,1.E-007
+RATE,OFF
+NLGEOM, OFF
+SOLVE
+```
+Also relevant: prestressed-modal comparisons distinguish "linear (NLGEOM,OFF) prestressed modal frequencies" from "nonlinear (NLGEOM,ON) prestressed modal frequencies" (`...Technology_Showcase...txt:9605,9656` and `technology-demonstration-guide.txt:9184,9235`).
+
+## Related/interacting commands observed alongside NLGEOM,ON
+
+- **NROPT,UNSYM** — unsymmetric Newton-Raphson, needed for contact with sliding/friction; "In analyses with nonlinear geometry (NLGEOM,ON)..." the algorithmic tangent is unsymmetric (both demo-guide and showcase files, e.g. `...Showcase...txt:21805`).
+- **TIMINT / TRNOPT** — transient + large deflection: "Large-deflection effects and transient effects are included in the analysis (via NLGEOM,ON and TIMINT)" (`technology-demonstration-guide.txt:2850`).
+- **CORIOLIS** — cannot be used with NLGEOM,ON (`Command_Reference.txt:18524`: "with NLGEOM,ON the CORIOLIS command must not be used").
+- **FSUM** — "If you have activated large deflection (NLGEOM,ON), the FSUM command generates the..." total including geometric effects (`Command_Reference.txt:33281-33282`).
+- **UPGEOM / UPCOORD** — to update coordinates from a large-deflection result, "issue either the UPGEOM or UPCOORD command" (`Command_Reference.txt:87851`).
+- **Load direction** — pressure loads rotate to follow the deformed surface in a large-deflection analysis (see "Load Direction in a Large-Deflection Analysis" referenced at `Command_Reference.txt:52029`).
+- **Stress stiffening** — added automatically (see above).
+
+## Corpus coverage / confidence
+
+- **Command reference (authoritative)**: full NLGEOM entry read — `Ansys_Mechanical_APDL_Command_Reference.txt:51992-52032`. Many cross-references throughout the same file (lines 8007, 8471, 10528, 11212, 11287, 17011, 18524, 24627, 33281, 41842, 41987, 58452, 69656, 70025, 73542, 73652, 86274, 87851, 87921, 88421-88424).
+- **Guide (okf topic)**: `okf/topics/large-displacement-nlgeom.md` — summarizes the 10 verified tutorials using NLGEOM,ON/1: td-38 (usermat Neo-Hookean shear), td-56 (threaded connection, 5 LS, contact), td-68 (hyperelastic-plastic extrusion, `NLGEOM,1`, `NROPT,UNSYM`), td-42 (wire crimp, transient), td-61 (spring coil, one `nlgeom,on` per load case), td-25 (stent, `nropt,full`), td-21 (buckling + `stabilize`), td-64 (fretting fatigue, `nropt,unsym`), td-27 (hot-rolling 3D rezoning), td-52 (embankment, `ANTYPE,SOIL`).
+- **Example scripts**: 43 tutorials set `NLGEOM,ON`; the two large example files (`technology-demonstration-guide.txt`, `ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt`) contain dozens of `nlgeom,on` lines with context comments like "! Activate large deflection", "! Include geometric nonlinearities", "! Turn on Large Deformation Effects".
+- **Caveat** (from the okf topic notes): the main PDF manuals (Structural Analysis Guide, Theory Reference, etc.) are listed by title only — "not page-verified" because the PDFs were not page-parsed; the detailed formulation semantics (exact geometric-stiffness update rules, SSAT/KG behavior) are attributed by the okf index but not directly quoted from a parsed manual page. The Command Reference `.txt` excerpt above is the verified normative definition.

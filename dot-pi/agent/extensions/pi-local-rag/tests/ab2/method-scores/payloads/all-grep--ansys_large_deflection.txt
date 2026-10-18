@@ -1,0 +1,393 @@
+Now I have all the data needed to compile the comprehensive payload.
+
+---
+
+# Nonlinear Large-Deflection Static Analysis in ANSYS Mechanical APDL — Solution Control Commands
+
+## 1. Activating Large-Deflection / Geometric Nonlinearity
+
+The master switch is `NLGEOM,ON` (alias `NLGEOM,1`).
+
+**Command Reference** (`Ansys_Mechanical_APDL_Command_Reference.txt:51992-52029`):
+```
+NLGEOM,Key
+Includes large-deflection effects in a static or full transient analysis.
+  SOLUTION:Nonlinear Options
+Key:
+  OFF  -- Ignores large-deflection effects (default)
+  ON   -- Includes large-deflection (large rotation) effects or large strain effects,
+          according to the element type.
+Notes:
+  When large deflection effects are included (NLGEOM,ON), stress stiffening
+  effects are also included automatically.
+  If used during /SOLU, this command is valid only within the first load step.
+  In a large-deflection analysis, pressure loads behave differently than other
+  load types.
+```
+
+**Basic Analysis Guide** (`ANSYS_Mechanical_APDL_Basic_Analysis_Guide.txt:3420-3424`):
+> "The `AUTOTS` command activates automatic time stepping. In automatic time stepping, the program calculates an optimum time step at the end of each substep, based on the response of the structure or component to the applied loads. When used in a nonlinear static (or steady-state) analysis, AUTOTS determine the size of load increments between substeps."
+
+**Advanced Analysis Guide** (`ANSYS_Mechanical_APDL_Advanced_Analysis_Guide.txt:7175`), example for birth-and-death:
+```apdl
+/solu
+antype,static
+NLGEOM,ON          ! Turns large-deflection effects on
+NROPT,FULL         ! You must explicitly set the Newton-Raphson option
+NSUBST,100,100,100
+TIME,1
+SOLVE
+```
+
+## 2. Automatic Time Stepping (`AUTOTS`)
+
+**Command Reference** (`Ansys_Mechanical_APDL_Command_Reference.txt:9983-10020`):
+```
+AUTOTS,Key
+Specifies whether to use automatic time stepping or load stepping.
+  SOLUTION:Load Step Options
+Key:
+  OFF  -- Do not use automatic time stepping
+  ON   -- Use automatic time stepping (default)
+  AUTO -- The program determines whether to use automatic time stepping (Workbench)
+Command Default: Automatic time stepping is on by default.
+Notes:
+  If Key = ON, both time step prediction and time step bisection will be used.
+  You cannot use AUTOTS, LNSRCH, or PRED with the arc-length method (ARCLEN).
+```
+
+**Basic Analysis Guide Table** (`ANSYS_Mechanical_APDL_Basic_Analysis_Guide.txt:5320-5340`): The Solution Controls Dialog "Basic" tab maps to `ANTYPE, NLGEOM, TIME, AUTOTS, NSUBST, DELTIM, OUTRES, PSTRES`.
+
+## 3. Number of Substeps and Time Step Size (`NSUBST`, `DELTIM`)
+
+**Command Reference** (`Ansys_Mechanical_APDL_Command_Reference.txt:54697-54760`):
+```
+NSUBST,NSBSTP,NSBMX,NSBMN,Carry
+Specifies the number of substeps to be taken this load step.
+  SOLUTION:Load Step Options
+NSBSTP -- Number of substeps for this load step. If AUTOTS is used, NSBSTP
+          defines the size of the first substep.
+NSBMX  -- Maximum number of substeps (minimum time step size) if AUTOTS is used.
+NSBMN  -- Minimum number of substeps (maximum time step size) if AUTOTS is used.
+Carry  -- OFF: Use NSBSTP at start of each load step.
+          ON:  Use final time step from previous load step as starting.
+Notes:
+  It is recommended that all fields of this command be specified for solution
+  efficiency and robustness.
+  When ARCLEN is active, NSBMX and NSBMN are ignored.
+```
+
+`DELTIM` is the alternative: `DELTIM,Initial,Minimum,Maximum` — same meaning expressed as time step sizes.
+
+### Concrete example from the model library (`models_examples/mwe_run_stackline/stackline_code_ANSYS_beam.txt:52-63`):
+```apdl
+/SOL
+ANTYPE,0
+NLGEOM,1
+NSUBST,20,200,5        ! Allow bisection: 20 initial, up to 200, min 5
+OUTRES,ALL,1
+TIME,1
+AUTOTS,1
+PSTRES,1
+LNSRCH,ON              ! Line search helps cable-like problems
+SOLVE
+
+TIME,2
+NSUBST,50,500,10        ! More substeps for the force application
+AUTOTS,1
+LNSRCH,ON
+FK,2,FY,Ftest
+SOLVE
+```
+
+## 4. Line Search (`LNSRCH`)
+
+**Command Reference** (`Ansys_Mechanical_APDL_Command_Reference.txt:45414-45457`):
+```
+LNSRCH,Key,LSTOL,LStrun
+Activates a line search to be used with Newton-Raphson.
+  SOLUTION:Nonlinear Options
+Key:
+  OFF  -- Do not use a line search
+  ON   -- Use a line search. Note, adaptive descent is suppressed when LNSRCH
+          is on unless explicitly requested on NROPT. Having line search on and
+          adaptive descent on at the same time is not recommended.
+  AUTO -- The program automatically switches line searching ON and OFF between
+          substeps as needed. This option is recommended.
+LSTOL  -- Line search convergence tolerance (default = 0.5)
+LStrun -- Truncation key for the line search parameter (default = OFF)
+Command Default: Line search off, unless contact elements are present.
+Notes:
+  LNSRCH,AUTO can be very efficient for problems in which LNSRCH is needed
+  at only certain substeps.
+  You cannot use LNSRCH, AUTOTS, or PRED with the arc-length method.
+Menu Paths:
+  Main Menu>Solution>Load Step Opts>Nonlinear>Line Search
+```
+
+**Theory Reference** (`ANSYS_Mechanical_APDL_Theory_Reference.txt:30226-30258`):
+> "The line search option (accessed with LNSRCH command) attempts to improve a Newton-Raphson solution {Δui} by scaling the solution vector by a scalar value termed the line search parameter... s = line search parameter, 0.05 < s < 1.0... s is automatically determined by minimizing the energy of the system... The line search algorithm is very susceptible to round-off errors. Truncation of gs can help solution repeatability."
+
+**Element Reference** (`ANSYS_Mechanical_APDL_Element_Reference.txt:12156`):
+> "Convergence difficulties caused by moving through rapid changes of the slope (tangent) of the force-deflection diagram are sometimes helped by use of line search (LNSRCH,ON)."
+
+## 5. Newton-Raphson Option (`NROPT`)
+
+**Command Reference** (`Ansys_Mechanical_APDL_Command_Reference.txt:53384-53472`):
+```
+NROPT,Option1,Option2,Optval
+Specifies the Newton-Raphson options in a static or full transient analysis.
+  SOLUTION:Nonlinear Options
+Option1:
+  AUTO   -- Let the program choose the option (default)
+  FULL   -- Use full Newton-Raphson
+  MODI   -- Use modified Newton-Raphson
+  INIT   -- Use the previously computed matrix (initial-stiffness)
+  UNSYM  -- Use full Newton-Raphson with unsymmetric matrices of elements
+            where the unsymmetric option exists.
+Option2:
+  CRPL   -- (static creep only) Modified NR with creep-ratio limit
+Optval:
+  If Option2 is blank → Adaptive Descent Key (Adptky):
+    ON   -- Use adaptive descent (default if frictional contact exists).
+            Explicit ON valid only if Option = FULL.
+    OFF  -- Do not use adaptive descent (default in all other cases)
+  If Option2 = CRPL → Creep ratio limit (should not exceed 0.15)
+Notes:
+  NROPT,MODI and NROPT,INIT are only applicable with the sparse solver (EQSLV,SPARSE).
+  Thermal analyses always use full NR.
+  NROPT,UNSYM is also valid for linear non-prestressed modal (brake squeal).
+Menu Paths:
+  Main Menu>Solution>Analysis Type>Analysis Options
+```
+
+**Theory Reference on Adaptive Descent** (`ANSYS_Mechanical_APDL_Theory_Reference.txt:30190-30222`):
+> "Adaptive descent (Adptky on the NROPT command) is a technique which switches to a 'stiffer' matrix if convergence difficulties are encountered, and switches back to the full tangent as the solution converges... The nonlinearities which make use of adaptive descent include: plasticity, contact, stress stiffness with large strain, and nonlinear magnetics... Adaptive descent is used by default in these cases unless the line search or arc-length options are on. It is only available with full Newton-Raphson, where the matrix is updated every iteration. **Full Newton-Raphson is also the default for plasticity, contact and large strain nonlinearities.**"
+
+## 6. Convergence Criteria (`CNVTOL`)
+
+**Command Reference** (`Ansys_Mechanical_APDL_Command_Reference.txt:17607-17825`):
+```
+CNVTOL,Lab,VALUE,TOLER,NORM,MINREF
+Sets convergence values for nonlinear analyses.
+  SOLUTION:Nonlinear Options
+Lab (structural labels):
+  F    -- Force convergence
+  M    -- Moment convergence
+  U    -- Displacement convergence
+  ROT  -- Rotation convergence
+  ENGY -- Energy Error (structural; combination of force + displacement)
+VALUE  -- Typical reference value (defaults to max of program-calculated or MINREF)
+TOLER  -- Tolerance value (must be > 0 and < 1)
+NORM   -- 0: Infinite norm (default for U)
+         1: L1 norm
+         2: L2 norm (default except for U)
+         3: Infinite norm on displacement increment (U only)
+MINREF -- Minimum reference value
+
+Default tolerances (if CNVTOL not issued):
+  0.005 (0.5%) for force (F) and moment (M)
+  0.05  (5%)   for displacement (U)
+  0.05  (5%)   for energy error (ENGY)
+  0.05  (5%)   for hydrostatic pressure (HDSP)
+
+Notes:
+  This command is usually not needed because the default convergence criteria
+  are sufficient for most nonlinear analyses.
+  If no force CNVTOL is issued, the program may dynamically increase the
+  tolerance by up to 1.66× after the 8th NR iteration.
+  The energy convergence check (ENGY) is not available with ARCLEN.
+Menu Paths:
+  Main Menu>Solution>Load Step Opts>Nonlinear>Convergence Crit
+```
+
+## 7. Maximum Equilibrium Iterations (`NEQIT`)
+
+**Command Reference** (`Ansys_Mechanical_APDL_Command_Reference.txt:51240-51260`):
+```
+NEQIT,NEQIT,FORCEkey
+Specifies the maximum number of equilibrium iterations for nonlinear analyses.
+  SOLUTION:Nonlinear Options
+NEQIT    -- Maximum number of equilibrium iterations allowed each substep
+FORCEkey -- FORCE forces one iteration per substep (Workbench only)
+Command Default: The maximum is set between 15 and 26, depending on the
+                 physics of the problem.
+Menu Paths:
+  Main Menu>Solution>Load Step Opts>Nonlinear>Equilibrium Iter
+```
+
+## 8. Termination Control (`NCNV`)
+
+**Command Reference** (`Ansys_Mechanical_APDL_Command_Reference.txt:51110-51140`):
+```
+NCNV,KSTOP,DLIM,ITLIM,ETLIM,CPLIM
+Sets the key to terminate an analysis.
+  SOLUTION:Nonlinear Options
+KSTOP:
+  0 -- Do not terminate the analysis if the solution fails to converge
+  1 -- Terminate the analysis AND the program execution (default)
+  2 -- Terminate the analysis, but NOT the program execution
+DLIM  -- Terminate if largest nodal DOF exceeds this limit (default 1.0E6)
+ITLIM -- Terminate if cumulative iteration number exceeds this limit
+ETLIM -- Terminate if elapsed time exceeds this limit
+CPLIM -- Terminate if CPU time exceeds this limit
+Menu Paths:
+  Main Menu>Solution>Load Step Opts>Nonlinear>Criteria to Stop
+```
+
+**Example from td-21 buckling.dat** (`Exemples_ANSYS/td-21/buckling.dat:153-164`):
+```apdl
+/solu
+antype,static
+nlgeom,on                          ! Large deflection is activated
+pred,on
+time,1
+nsubst,100,10000,10
+rescontrol,define,all,1
+outres,all,all
+ncnv,2                             ! Do not terminate program if diverges
+solve
+```
+
+## 9. DOF Predictor (`PRED`)
+
+**Command Reference** (`Ansys_Mechanical_APDL_Command_Reference.txt:63008-63070`):
+```
+PRED,Sskey,--,Lskey
+Activates a predictor in a nonlinear analysis.
+  SOLUTION:Nonlinear Options
+Sskey:
+  AUTO     -- Program uses a predictor but may switch it off (default)
+  OFF      -- No prediction occurs
+  LINEAR   -- Use the linear predictor on all substeps after the first
+  QUADRATIC-- Use the quadratic predictor on all substeps after the second
+Lskey:
+  OFF -- No prediction across load steps (default)
+  ON  -- Use predictor on first substep of load step (Sskey = ON required)
+Notes:
+  When using the quadratic predictor with rotational DOFs (ROTX, ROTY, ROTZ),
+  it may work more efficiently than the linear predictor.
+  You cannot use PRED with ARCLEN.
+Menu Paths:
+  Main Menu>Solution>Load Step Opts>Nonlinear>Predictor
+```
+
+## 10. Ramped vs. Stepped Loading (`KBC`)
+
+**Command Reference** (`Ansys_Mechanical_APDL_Command_Reference.txt:42256-42320`):
+```
+KBC,KEY,OMGSQRDKEY
+Specifies ramped or stepped loading within a load step.
+  SOLUTION:Load Step Options
+KEY:
+  0 -- Loads are linearly interpolated (ramped) (default for static)
+  1 -- Loads are step changed (stepped)
+```
+
+**Basic Analysis Guide** (`ANSYS_Mechanical_APDL_Basic_Analysis_Guide.txt:3430-3435`):
+> "KBC,0 indicates ramped loads, and KBC,1 indicates stepped loads. The default depends on the discipline and type of analysis."
+
+## 11. Output Controls for Monitoring Convergence (`OUTPR`)
+
+**Basic Analysis Guide** (`ANSYS_Mechanical_APDL_Basic_Analysis_Guide.txt:3538-3560`):
+```apdl
+OUTRES,ALL,5     ! Writes all data every 5th substep
+OUTPR,NSOL,LAST  ! Prints nodal solution for last substep only
+OUTGEOM,MAT,NONE ! Suppresses geometry data
+```
+
+## 12. Cutback Control (`CUTCONTROL`)
+
+Referenced in okf topic (`okf/topics/automatic-stop-criteria.md`):
+> "`CUTCONTROL` imposes cut-back limits (PLS plastic strain, DPL plastic displacement, DSP displacement) that force automatic time-step cuts."
+
+**Example from FSW demo** (`Ansys-mechanical-apdl-technology-demonstration-guide.txt:16560-16575`):
+```apdl
+lnsrch,on                 ! Line search for NR
+cutcontrol,plslimit,0.15  ! Max equivalent plastic strain per time step
+kbc,0                     ! Ramped loading
+antype,4                  ! Transient
+nlgeom,on                 ! Large deformation
+nropt,unsym               ! Full NR with unsymmetric matrices
+```
+
+## 13. Stabilization for Post-Buckling (`STABILIZE`)
+
+**From td-21 buckling analysis** (`Ansys-mechanical-apdl-technology-demonstration-guide.txt:11859-11890`):
+```apdl
+/solu
+antype,static
+nlgeom,on
+pred,off
+time,1
+nsubst,100,500,10         ! Minimum time increment is 2e-3
+rescontrol,define,all,1
+outres,all,all
+solve
+
+! Post-buckling restart:
+/solu
+antype,,restart,1,10
+nsubst,100,10000,10
+stabilize,constant,energy,0.000143   ! Energy stabilization
+solve
+```
+
+## 14. Complete Reference Setup for a Thin Plate / Slender Bar in Bending
+
+Based on all the sources, here is the canonical command sequence:
+
+```apdl
+! ============ PREP7 ============
+/PREP7
+! ... model, materials, element types (shell or beam with NLGEOM capability) ...
+FINISH
+
+! ============ SOLUTION ============
+/SOLU
+ANTYPE,STATIC          ! Static (quasi-static) analysis
+NLGEOM,ON              ! Activate large-deflection / geometric nonlinearity
+NROPT,FULL             ! Full Newton-Raphson (matrix updated every iteration)
+                       !  (or NROPT,UNSYM for unsymmetric elements)
+LNSRCH,ON              ! Line search (helps with rapid slope changes)
+                       !  (LNSRCH,AUTO also recommended)
+AUTOTS,ON              ! Automatic time stepping (default, but explicit)
+KBC,0                  ! Ramped loading (default for static)
+PRED,AUTO              ! DOF predictor (default)
+NEQIT,26               ! Max equilibrium iterations per substep (default 15-26)
+CNVTOL,F,0.005         ! Force convergence tolerance (default 0.5%)
+CNVTOL,U,0.05          ! Displacement convergence tolerance (default 5%)
+NCNV,2                 ! Terminate analysis but NOT program on non-convergence
+NSUBST,50,1000,5       ! First substep size, max, min (allows bisection)
+                       !  (or DELTIM,0.02,0.001,0.2)
+OUTRES,ALL,1           ! Write all results every substep
+OUTPR,NSOL,5           ! Print nodal solution every 5th substep
+TIME,1                 ! Load factor / tracking parameter
+
+! ... apply loads and boundary conditions ...
+SOLVE
+```
+
+## 15. Key Constraints and Incompatibilities
+
+| Rule | Source |
+|------|--------|
+| `NLGEOM,ON` valid only in the **first load step** if issued in /SOLU | Command Ref:52025 |
+| `AUTOTS`, `LNSRCH`, `PRED` **cannot be used with ARCLEN** (arc-length method) | Command Ref:10007, 45446 |
+| `LNSRCH,ON` **suppresses adaptive descent** unless explicitly re-enabled on `NROPT` | Command Ref:45422 |
+| Full Newton-Raphson is **default** for large-strain nonlinearities | Theory Ref:30222 |
+| `NROPT,MODI` / `NROPT,INIT` only work with sparse solver (`EQSLV,SPARSE`) | Command Ref:53439 |
+| Pressure loads behave differently in large-deflection analyses | Command Ref:52026 |
+| Gyroscopic matrix does **not** support large-deflection effects | Command Ref:52027 |
+
+## 16. Solution Controls Dialog Mapping
+
+From **Basic Analysis Guide** (`ANSYS_Mechanical_APDL_Basic_Analysis_Guide.txt:5320-5400`):
+
+| Dialog Tab | Commands |
+|-----------|----------|
+| **Basic** | `ANTYPE, NLGEOM, TIME, AUTOTS, NSUBST, DELTIM, OUTRES, PSTRES` |
+| **Transient** | `TIMINT, KBC, ALPHAD, BETAD, TRNOPT, TINTP, MIDTOL` |
+| **Sol'n Options** | `EQSLV, RESCONTROL` |
+| **Nonlinear** | `LNSRCH, PRED, NEQIT, RATE, CUTCONTROL, CNVTOL, RATE` |
+| **Advanced NL** | `NCNV, ARCLEN, ARCTRM, SSTATE` |

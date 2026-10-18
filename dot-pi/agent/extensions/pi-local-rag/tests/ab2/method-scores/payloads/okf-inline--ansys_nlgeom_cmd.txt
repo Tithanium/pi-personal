@@ -1,0 +1,84 @@
+I have solid verbatim evidence from the topic file and four tutorial sources (two with explicit comments). The command-reference PDF is binary and not page-parsed (the topic explicitly flags this), so the verified, citable content is the topic + `.dat` sources. The bundle is clearly relevant, so I'll produce the payload.
+
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\okf (index.md 2026-10-17, log.md 2026-10-17)
+
+## What does `NLGEOM,ON` do in ANSYS Mechanical APDL?
+
+`NLGEOM,ON` is the APDL switch that enables **large-deflection / large-strain (nonlinear geometry)** behavior: element stiffness is recomputed from the **deformed** configuration and includes **geometric stiffness** effects, so it is required wherever rotations, slenderness effects, buckling margins, or large strain matter. `NLGEOM,ON` and `NLGEOM,1` are interchangeable aliases (both appear in the sources).
+
+### Definition (topic overview)
+
+```
+`NLGEOM,ON` (alias `NLGEOM,1`) is the APDL switch that enables
+large-deflection/large-strain (nonlinear geometry) behavior: element
+stiffness is recomputed from the deformed configuration and includes
+geometric stiffness effects (SSAT/KG) so it is required wherever
+rotations, slenderness effects, buckling margins or large strain matter.
+In the tutorials verified here it is turned on for every large-deformation
+case reviewed, under static, transient, soil (ANTYPE,SOIL) and forming
+analyses, and it accompanies large-strain material models (hyperelastic
+`tb,hyper`/usermat, `tb,plastic,..,biso`) and contact
+```
+> topics/large-displacement-nlgeom.md (Overview)
+
+### Verified in-use context (tutorial `.dat` sources)
+
+```
+/solu                              ! Run static analysis
+antype,static
+nlgeom,on                          ! Large deflection is activated
+pred,on                           ! No prediction occurs
+time,1
+nsubst,100,10000,10
+rescontrol,define,all,1
+```
+> Exemples_ANSYS/td-21/buckling.dat:151-158
+
+```
+nlgeom,on		! Turn on nonlinear geometry effects
+outres,all,all		! Save all results items at all substeps
+rescontrol,define,all,all,0	! Save restart files at all substeps.
+nsubst,100,1000000,20   ! Define initial,maximum and minimum substep values
+solve			! Solve first load step
+```
+> Exemples_ANSYS/td-27/Hot_Rolling_Model.dat:112-117
+
+```
+NLGEOM,ON				!---LARGE DEFORMATION TURNED ON
+NROPT,UNSYM				!---UNSYMMETRICAL NEWTON-RAPHSON
+```
+> Exemples_ANSYS/td-52/SequentialEmbankmentCase1.dat:584-585
+
+```
+!! Analysis options
+ANTYPE,0
+NLGEOM,1
+TIME,1
+NSUBST,100,10000,100
+outres,all,10
+CUTCONTROL,PLSLIMIT,1
+```
+> Exemples_ANSYS/td-68/extrusion.dat:154-160
+
+```
+/solu
+antype,0                   ! static analysis
+nlgeom,on                  ! Turn on Large Deformation Effects
+eqsl,sparse,,,,,1
+cntr,print,1               ! print out contact info and also make no initial contact an error
+```
+> Exemples_ANSYS/td-56/threaded_connection.dat:7299-7303
+
+### When it is used (verified co-occurrence)
+
+- **Static large-deformation**: threaded connection (td-56), stent (td-25, `nropt,full`), fretting/wear (td-64, `nropt,unsym`).
+- **Post-buckling**: ring-stiffened cylinder (td-21) with `stabilize,constant,energy` and `ncnv,2` (do not terminate on divergence).
+- **Large-strain materials**: Neo-Hookean usermat (td-38); hydrostatic extrusion (td-68) with `tb,hyper,neo` + `tb,plastic,biso`, `NROPT,UNSYM`.
+- **Transient / forming**: wire crimping (td-42, `ANTYPE,4`, HHT); spring-coil (td-61, `nlgeom,on` repeated per load case).
+- **Soil / geostatic**: sequential embankment (td-52, `ANTYPE,SOIL`, geostatic step).
+
+### Caveat
+
+The bundle's Command Reference / Theory PDFs are **binary, not page-parsed**, so the exact geometric-stiffness-update semantics (SSAT/KG) are flagged as "not verified" against a manual page — the statement above is the topic's own summary. The verified, citable facts are: the command name/alias, its "turn on large deflection / nonlinear geometry / large deformation" meaning as documented in the source comments, and the analysis contexts in which it is used.
+
+**Cites:** topics/large-displacement-nlgeom.md; topics/index.md; Exemples_ANSYS/td-21/buckling.dat:153; Exemples_ANSYS/td-27/Hot_Rolling_Model.dat:112; Exemples_ANSYS/td-52/SequentialEmbankmentCase1.dat:584; Exemples_ANSYS/td-68/extrusion.dat:156; Exemples_ANSYS/td-56/threaded_connection.dat:7301.

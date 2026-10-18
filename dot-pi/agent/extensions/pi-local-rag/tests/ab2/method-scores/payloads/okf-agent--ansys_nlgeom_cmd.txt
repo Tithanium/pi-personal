@@ -1,0 +1,92 @@
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\okf (index.md 2026-10-17, log.md 2026-10-17)
+
+## What does the NLGEOM,ON command do in ANSYS Mechanical APDL?
+
+`NLGEOM,ON` (alias `NLGEOM,1`) enables **large-deflection / large-strain (nonlinear geometry)** behavior: the element stiffness is recomputed from the deformed configuration, including geometric stiffness (stress–stiffening) effects (SSAT/KG). It is required wherever rotations, slenderness effects, buckling margins, or large strains matter. The bundle is explicit about the limit of what it could verify: the full formulation details are "not verified" because the manuals are binary PDFs (not page-parsed); the verified evidence is the command's use in the tutorials.
+
+**Definition / what it does** — topics/large-displacement-nlgeom.md (Overview):
+
+> `NLGEOM,ON` (alias `NLGEOM,1`) is the APDL switch that enables large-deflection/large-strain (nonlinear geometry) behavior: element stiffness is recomputed from the deformed configuration and includes geometric stiffness effects (SSAT/KG) so it is required wherever rotations, slenderness effects, buckling margins or large strain matter. In the tutorials verified here it is turned on for every large-deformation case reviewed, under static, transient, soil (ANTYPE,SOIL) and forming analyses, and it accompanies large-strain material models (hyperelastic `tb,hyper`/usermat, `tb,plastic,..,biso`) and contact; the full formulation details (e.g. exact geometric-stiffness update semantics) are "not verified" since the manuals are binary PDFs, not page-parsed.
+
+* topics/large-displacement-nlgeom.md:11 (Overview)
+
+**Alias confirmed** (`ON` ≡ `1`, used interchangeably in the sources) — topics/large-displacement-nlgeom.md (Notes):
+
+> - Commands verified: `NLGEOM` (spelled `NLGEOM,ON`, `nlgeom,on` and alias `NLGEOM,1`), seen in: `sample_usr.dat` (td-38), `threaded_connection.dat` (td-56), `extrusion.dat` (td-68), `wirecrimp.dat` (td-42), `springcoil.dat` (td-61), `stent.dat` (td-25), `buckling.dat` (td-21), `cylinderflat.dat` (td-64), `Hot_Rolling_Model.dat` (td-27), `SequentialEmbankmentCase1.dat`/`Case2.dat` (td-52).
+> - `NLGEOM,ON` and `NLGEOM,1` both occur in the sources and are used interchangeably (evidence of the visible alias).
+> - Large-deformation context confirmed alongside NLGEOM: hyperelastic/large-plastic materials (td-38, td-68), contact with NROPT,UNSYM or full NR (td-56, td-61, td-64, td-25, td-42), post-buckling stabilization (td-21), rezoning (td-27) and soil/geostatic (td-52).
+
+* topics/large-displacement-nlgeom.md:35-37 (Notes)
+
+**Where it is issued** — inside `/SOLU`, after `/solu` and `ANTYPE`, before `SOLVE` (typical pattern from the tutorials):
+
+> /solu
+> antype,trans                        ! Perform a transient analysis
+> nlgeom,on                           ! Turn on large deflection
+> trnopt,full, , , , ,HHT             ! Full method with HHT algorithm
+> tintp,0.1                           ! Damping value
+
+* Exemples_ANSYS/td-17/impact_rigid.dat:90-93
+
+> /solu  
+> antype,static
+> nlgeom,on                          ! Large deflection is activated
+> pred,on                           ! No prediction occurs
+> time,1
+> nsubst,100,10000,10
+> rescontrol,define,all,1
+> outres,all,all
+> ncnv,2                             ! Do not terminate the program execution if the solution diverges
+> solve
+
+* Exemples_ANSYS/td-21/buckling.dat (SOLU bloc du post-flambage, suite de pstres/on, bucopt/lanbopt, mxpand, upgeom,0.1,1,i,buckling,rst)
+
+> /SOL
+> ANTYPE,STATIC
+> NLGEOM,ON
+> NSUBST,10,10,10
+> OUTRES,ALL,ALL
+
+* Exemples_ANSYS/td-38/sample_usr.dat:36-40
+
+**OFF state also exists** (`NLGEOM,0`) — Exemples_ANSYS/td-10/vertebral_body_input.dat:76-78:
+
+> nropt,unsym               ! Use full Newton-Raphson with unsymmetric matrices of elements  
+> outres,all,all
+> nlgeom,0
+
+* Exemples_ANSYS/td-10/vertebral_body_input.dat:78
+
+## Contextes où NLGEOM,ON est utilisé (les cas à grande déformation vérifiés)
+
+Les 10 exemples les plus instructifs (sur 43 tutoriels qui posent `NLGEOM,ON`) — topics/large-displacement-nlgeom.md:13-24 :
+
+> * [td-38](/examples/td-38.md) - User material implementation (usermat.F): Neo-Hookean; `NLGEOM,ON` in `sample_usr.dat` (static simple-shear of a block, large-deformation usermat). 
+> * [td-56](/examples/td-56.md) - Nonlinear analysis of a threaded connection; `nlgeom,on` in `threaded_connection.dat` (static, 5 load steps, contact monitoring).
+> * [td-68](/examples/td-68.md) - Hydrostatic extrusion of a hyperelastic-plastic material; `NLGEOM,1` in `extrusion.dat` (PLANE182, `tb,hyper,neo` + `tb,plastic,biso`, `NROPT,UNSYM`).
+> * [td-42](/examples/td-42.md) - Wire crimping modeled with general contact; `nlgeom,on` in `wirecrimp.dat` (transient ANTYPE,4, HHT time integration).
+> * [td-61](/examples/td-61.md) - Compression of an underconstrained spring-coil model; `nlgeom,on` repeated in `springcoil.dat` (one per load case, e.g. line 42).
+> * [td-25](/examples/td-25.md) - Cardiovascular stent modeling using FEA; `nlgeom,on` in `stent.dat` (static balloon-angioplasty load steps, `nropt,full`).
+> * [td-21](/examples/td-21.md) - Buckling and post-buckling of a ring-stiffened cylinder; `nlgeom,on "Large deflection is activated"` in `buckling.dat` (static + restart with `stabilize,constant,energy`).
+> * [td-64](/examples/td-64.md) - Fretting fatigue damage with automatic wear scaling; `nlgeom,on` in `cylinderflat.dat` (static, `nropt,unsym`).
+> * [td-27](/examples/td-27.md) - Hot-rolling structural steel analysis with 3D rezoning; `nlgeom,on "Turn on nonlinear geometry effects"` in `Hot_Rolling_Model.dat` (3D rezoning, LDHI/rdb/rst).
+> * [td-52](/examples/td-52.md) - Sequential embankment construction (two cases); `NLGEOM,ON "LARGE DEFORMATION TURNED ON"` in `SequentialEmbankmentCase1.dat` (ANTYPE,SOIL, geostatic; also `SequentialEmbankmentCase2.dat`).
+
+* topics/large-displacement-nlgeom.md:13-24 (Example tutorials)
+
+## Références manuelles couvertes (liées par titre, non vérifiées page à page)
+
+> * [ANSYS Mechanical APDL Structural Analysis Guide](../../Main_documentation_ANSYS/ANSYS_Mechanical_APDL_Structural_Analysis_Guide.pdf) - large-deflection and large-strain analysis (relevance by guide title; not page-verified).
+> * [ANSYS Mechanical APDL Basic Analysis Guide](../../Main_documentation_ANSYS/ANSYS_Mechanical_APDL_Basic_Analysis_Guide.pdf) - analysis setup and solution controls (relevance by guide title; not page-verified).
+> * [ANSYS Mechanical APDL Theory Reference](../../Main_documentation_ANSYS/ANSYS_Mechanical_APDL_Theory_Reference.pdf) - large-deformation formulation background (relevance by guide title; not page-verified).
+> * [ANSYS Mechanical APDL Element Reference](../../Main_documentation_ANSYS/ANSYS_Mechanical_APDL_Element_Reference.pdf) - element large-strain options (relevance by guide title; not page-verified).
+
+* topics/large-displacement-nlgeom.md:26-30 (Reference documentation)
+
+## Limites de vérification
+
+> - Guide relevance from PDF filenames; PDFs are binary, not page-parsed.
+
+* topics/large-displacement-nlgeom.md:39 (Notes)
+
+Résumé : `NLGEOM,ON` (= `NLGEOM,1`) active la géométrie non linéaire (grandes déformations/grandes rotations) : la rigidité des éléments est recalculée sur la configuration déformée avec la rigidité géométrique (SSAT/KG) ; c'est indispensable pour flambage, grande déviation, grandes rotations ou grandes déformations. La valeur `NLGEOM,0` la désactive. Les formulations détaillées ne sont pas vérifiées (PDF binaires).

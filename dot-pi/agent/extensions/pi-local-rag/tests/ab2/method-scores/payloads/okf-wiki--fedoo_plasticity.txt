@@ -1,0 +1,170 @@
+I have all the evidence I need, including the confirmation that `2Dplane` is plane strain. Composing the final payload.
+
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_fedoo\okf (index.md 2026-10-15, log.md 2026-10-16)
+
+## Constitutive law class (isotropic von Mises / J2 with hardening)
+
+fedoo offers two interchangeable ways to define isotropic J2/von Mises plasticity with isotropic hardening on a solid `StressEquilibrium` problem: **`fd.constitutivelaw.ElastoPlasticity`** (native) and **`fd.constitutivelaw.Simcoon("EPICP", props)`** (simcoon UMAT, recommended for production).
+
+**Native `ElastoPlasticity`** (constructor verified at `Code_source_fedoo/fedoo/constitutivelaw/elasto_plasticity.py:58`):
+
+```python
+fd.constitutivelaw.ElastoPlasticity(young_modulus, poisson_ratio, yield_stress, name="")
+```
+
+Isotropic hardening is added **after** construction via `set_hardening_function` (verified at `elasto_plasticity.py:134`):
+
+```python
+material.set_hardening_function(function_type, **kwargs)
+```
+- `function_type="power"` → hardening stress **`R(p) = h * p**beta`** (kwargs `h` ≥ 0, `beta` > 0) — `concepts/j2-plasticity-constitutive-laws.md:22`.
+- `function_type="user"` → kwargs `hardening_function` and `hardening_function_derivative` (callables of accumulated plastic strain `p`) — `concepts/j2-plasticity-constitutive-laws.md:25`.
+
+The von Mises yield function is `f(σ, p) = von_mises(σ) − yield_stress − R(p)` — `concepts/j2-plasticity-constitutive-laws.md:30`. Minimal power-law hardening:
+
+```python
+E, nu, Re = 200e3, 0.3, 300.0   # MPa
+k, m     = 1000.0, 0.3
+material = fd.constitutivelaw.ElastoPlasticity(E, nu, Re, name="ConstitutiveLaw")
+material.set_hardening_function("power", h=k, beta=m)
+```
+
+**Recommended `Simcoon("EPICP", props)`** — exact constructor `fd.constitutivelaw.Simcoon(umat_name, props, tangent_mode=1, name="")` — `concepts/j2-plasticity-constitutive-laws.md:50`. The `EPICP` props order is fixed in the wrapper:
+
+```python
+props = np.array([E, nu, alpha, sigmaY, k, m])
+# power-law: sigma_e = sigmaY + k * eps_p**m
+```
+
+| index | name | meaning |
+|---|---|---|
+| 0 | `E` | Young modulus |
+| 1 | `nu` | Poisson ratio |
+| 2 | `alpha` | thermal expansion (0.0 if not used) |
+| 3 | `sigmaY` | initial yield stress |
+| 4 | `k` | isotropic power-law hardening modulus |
+| 5 | `m` | isotropic power-law hardening exponent |
+
+(`concepts/j2-plasticity-constitutive-laws.md:57-66`). `n_statev = 8`, `statev_label = {"T":0, "P":1, "EP":slice(2,8)}` — accumulated plastic strain `P` and plastic-strain tensor `EP` are exported by those labels. The `2DplasticBending.py` example uses `Re=300, k=1000, m=0.25` (`Exemples_fedoo/plasticity/2DplasticBending.py:44-46`).
+
+**Key gotchas (verified):** `ElastoPlasticity` is a *reference/pedagogical* implementation — its tangent is the continuum tangent, **not** the algorithmically-consistent radial-return tangent, so quadratic Newton convergence is not guaranteed (`concepts/j2-plasticity-constitutive-laws.md:99-103`). **No plane-stress (`2Dstress`) support** in `ElastoPlasticity` (`get_elastic_matrix("2Dstress")` raises `NotImplementedError`) — use Simcoon EPICP for plane stress (`concepts/j2-plasticity-constitutive-laws.md:105-107`). `set_hardening_function` is **mandatory** before plastic integration (`concepts/j2-plasticity-constitutive-laws.md:111-113`).
+
+## Plane strain — 2D ModelingSpace
+
+For **plane strain** use `fd.ModelingSpace("2Dplane")` (use `"2Dstress"` for plane stress). The bundle explicitly flags the inverse mistake: *"the 'plane stress' comment in the script is wrong — `2Dplane` is plane strain"* (`examples/FE2.md:45`, `examples/index.md:85`). In `2Dplane` Stress is stored 6-component Voigt (`concepts/fdh5-dataset.md:131`, `examples/plastic-bending.md:93`).
+
+## Weak form
+
+`fd.weakform.StressEquilibrium` wires the constitutive law. From the 2D plastic bending recipe:
+
+```python
+wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom=True)
+# ... or with fbar incompressibility (recommended for deep plasticity):
+wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom="UL",
+                                   incompressibility="fbar")
+```
+
+`concepts/j2-plasticity-constitutive-laws.md:72`. Geometric nonlinearity (`nlgeom`) requires the external simcoon library — and EPICP requires simcoon anyway (`concepts/nonlinear-problem.md:99`).
+
+## Nonlinear solver / problem
+
+Pair with **`fd.problem.NonLinear`**:
+
+```python
+pb = fd.problem.NonLinear(assembly, nlgeom=False, name="MainProblem")
+```
+(`concepts/nonlinear-problem.md:30`). The weak form's explicit `nlgeom` wins over the problem's default (`concepts/nonlinear-problem.md:98-100`).
+
+## How the Newton-Raphson loop is driven
+
+**High-level route — `pb.nlsolve(...)`** (verified in `2DplasticBending.py:128-131`):
+
+```python
+pb.nlsolve(dt=0.05, tmax=1, update_dt=True, tol_nr=0.05, interval_output=0.05)
+```
+
+`nlsolve` signature: `nlsolve(dt=0.1, update_dt=True, tmax=None, t0=None, dt_min=1e-6, max_subiter=None, dt_increase_niter=None, tol_nr=None, ...)` — `concepts/nonlinear-problem.md:60-63`. `update_dt=True` shrinks `dt` on non-convergence and grows it when convergence is fast. Default `nr_parameters`: `criterion="Force", tol=5e-3, max_subiter=16, norm_type=2, check_early_divergence=True` (`concepts/nonlinear-problem.md:40-52`).
+
+**Manual NR loop (educational, from `2DplasticBending_from_scratch.py:109-165`)** — this is the literal Newton-Raphson driving:
+
+```python
+pb.dtime = tmax / n_iter
+pb.init_bc_start_value()
+pb.time = 0
+pb.initialize()          # initial stress + elastic matrix
+while pb.time < tmax - err_num:
+    pb.assembly.set_start(pb)   # elastic tangent + assemble global matrices
+    # progressive load application via time factor
+    t_fact_old = pb.time / tmax
+    t_fact = (pb.time + pb.dtime) / tmax
+    pb.apply_boundary_conditions(t_fact, t_fact_old)
+    # elastic predictor (linearized solve)
+    pb.set_A(pb.assembly.get_global_matrix())
+    pb.set_D(pb.assembly.get_global_vector())
+    pb.solve()
+    pb._Xbc *= 0
+    pb._dU += pb.get_X()
+    err0 = np.max(np.abs(pb._U + pb._dU))
+    convergence = False
+    for subiter in range(max_subiter):            # Newton-Raphson iterations
+        norm_res = np.max(np.abs(pb.get_X())) / err0
+        if norm_res < tol_nr:
+            convergence = True
+            break
+        pb.assembly.update(pb)                    # update stress + tangent from law
+        pb.set_A(pb.assembly.get_global_matrix())
+        pb.set_D(pb.assembly.get_global_vector())
+        pb.solve()
+        pb._dU += pb.get_X()
+    if not convergence:
+        raise NameError("NR has not converged — reduce the time step")
+    pb.time += pb.dtime
+    pb.assembly.update(pb)
+```
+
+This shows the mechanism: `solve_time_increment()` / `solve()` **only computes the displacement increment `dU`**; committing (`U += dU`, resetting `dU=0`, advancing constitutive-law `set_start` internal-variable recurrences, and the time-integrator recurrences) happens in `pb.set_start()` (`concepts/nonlinear-set-start.md:30-40`). In fedoo 1.0.1, `set_start(save_results=False, callback=None)` — the first positional arg is a **save flag, not dt** (`concepts/nonlinear-set-start.md:43-46`). The from-scratch example uses `n_iter=20`, `tol_nr=0.05`, `max_subiter=5`, `err_num=1e-8` (`2DplasticBending_from_scratch.py:96-99`).
+
+## NR convergence criterion gotcha (important for plastic bending)
+
+`pb.set_nr_criterion(criterion, tol=..., max_subiter=..., ...)` picks the criterion from `["Displacement", "Force", "Work"]`. The **default is "Force"** in fedoo 1.0.1 (docstring claims "Displacement" — a verified doc/code mismatch at `fedoo/problem/non_linear.py:33,703`) — `concepts/nonlinear-nr-criterion.md:20-25`. The Force criterion fails for (1) kinematically-driven loads with ‖F_ext‖≈0 and (2) **force relaxation to zero** — exactly the springback step of plastic bending, where the normalized residual hits a dt-independent floor (0.76755) and `dt` collapses to `dt_min` (`concepts/nonlinear-nr-criterion.md:28-36`). The verified fix for the plastic bending example: use **`set_nr_criterion("Displacement")`** — *"root cause: the Force criterion normalizes the residual by ‖F_ext‖… 'Displacement' converges; final state within 2.2e-4 mm of the exact zero-load equilibrium"* (`examples/plastic-bending.md:34-40`). Conversely "Displacement" can stall on stiff force-driven contacts (`concepts/nonlinear-nr-criterion.md:42`).
+
+## End-to-end recipe (2D plane-strain plastic bending)
+
+Verified working (fedoo 1.0.1, headless, ~15 s) from `concepts/nonlinear-problem.md:69-88` and `Exemples_fedoo/plasticity/2DplasticBending.py`:
+
+```python
+import fedoo as fd, numpy as np
+fd.ModelingSpace("2Dplane")                      # plane strain
+L, h = 16.0, 2.0
+mesh = fd.mesh.rectangle_mesh(nx=41, ny=21, x_min=0, x_max=L,
+                              y_min=0, y_max=h, elm_type="quad4", name="Domain")
+E, nu = 200e3, 0.3
+Re, k, m, alpha = 300.0, 1000.0, 0.25, 1e-5      # sigma_e = sigmaY + k*eps_p**m
+# RECOMMENDED (plane strain): Simcoon EPICP:
+material = fd.constitutivelaw.Simcoon("EPICP",
+           np.array([E, nu, alpha, Re, k, m]), name="ConstitutiveLaw")
+# OR native:
+# material = fd.constitutivelaw.ElastoPlasticity(E, nu, Re, name="ConstitutiveLaw")
+# material.set_hardening_function("power", h=k, beta=m)
+
+wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom=True)  # add incompressibility="fbar" if desired
+assemb = fd.Assembly.create(wf, "Domain", name="Assembling")
+pb = fd.problem.NonLinear("Assembling")
+
+bl = mesh.nearest_node([0, 0]);  br = mesh.nearest_node([L, 0])
+tc = mesh.nearest_node([L/2, h])
+pb.bc.add("Dirichlet", bl, "Disp", 0)            # removes 3 rigid modes in 2D
+pb.bc.add("Dirichlet", br, "DispY", 0)
+pb.bc.add("Dirichlet", tc, "DispY", -5.0, name="disp")
+
+pb.set_nr_criterion("Displacement", tol=5e-3, max_subiter=15)  # safe for springback
+res = pb.add_output("results/base", "Assembling",
+                    ["Disp", "Stress", "Strain", "P", "EP", "Wm"])
+pb.nlsolve(dt=0.05, tmax=1, update_dt=True, tol_nr=0.05, interval_output=0.05)
+```
+
+Springback (residual stress) step, as in the source example (`2DplasticBending.py:133-145`): remove the displacement BC, add a relaxing `Neumann` with `start_value = F`, and optionally `pb.set_nr_criterion("Force", adaptive_stiffness=True)` + `pb.add_line_search()` before `nlsolve(dt=0.25, t0=1, tmax=2, ...)`.
+
+## Conflicts
+
+None. The two constitutive routes (native `ElastoPlasticity` vs Simcoon `EPICP`) are confirmed to give the same physical answer — `plasticity/shear_test.py` cross-validates `mat=1` (EPICP) vs `mat=2` (ElastoPlasticity) at identical peak von Mises (1295.31 vs 1295.309 MPa) (`concepts/j2-plasticity-constitutive-laws.md:17-19`). The only tension is a documented docstring/code mismatch on the default NR criterion ("Displacement" claimed, "Force" actual), which I surfaced in the solver section rather than picking one silently.

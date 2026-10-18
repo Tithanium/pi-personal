@@ -1,0 +1,231 @@
+# `NLGEOM,ON` — Command Reference (ANSYS Mechanical APDL)
+
+## Summary
+
+`NLGEOM,ON` (alias `NLGEOM,1`) is the APDL **large-deformation / geometric-nonlinear (nonlinear-geometry) switch**. When issued inside the `/SOL` block, it tells ANSYS to perform the analysis in the **deformed (updated) configuration** rather than the original: element stiffness is recomputed at each Newton-Raphson iteration from the current (updated) node coordinates, and geometric-stiffness (stress-stiffening) contributions are included in the tangent matrix. `NLGEOM,OFF` (or `NLGEOM,0`) reverts to a **small-deflection / small-strain** analysis where only material nonlinearity (if any) is considered and the reference geometry is never updated.
+
+The command is a **single-argument on/off key** — there is no other payload. It is issued in the Solution processor (`/SOL`) before `SOLVE`, typically together with `AUTOTS` (automatic substepping), `NROPT` (Newton-Raphson option), `RESCONTROL`, `TIME`, etc.
+
+**When to use it:**
+- Large displacements / large rotations (rotations of structure comparable to element dimensions).
+- Large strains (finite-strain, e.g. rubber/hyperelastic, plastic forming).
+- Stress stiffening / geometric stiffening (slender members, cables, thin shells, membranes, rings under external pressure, buckling/post-buckling).
+- Prestressed modal / buckling / linear-perturbation downstream analyses (`PSTRES,ON`).
+- Follower loads (loads that follow the deformed geometry, e.g. pressure, centrifugal, Coriolis).
+- Contact with large open/close motions or sliding.
+- Soil / geostatic construction (sequential embankment, `ANTYPE,SOIL`).
+- Rezoning / remeshing of large plastic deformation (`KEYOPT` + `LDHI` + `RDB`).
+- 3D spin softening (rotating structures).
+
+It must be accompanied by **element types that support large strain / large rotation** (e.g. SOLID185/186/187, SHELL181, BEAM188/189, PLANE182/183/184, HYPER143, COMBIN14, LINK180/181, etc.). For small-strain elements, `NLGEOM,ON` only activates stress-stiffening.
+
+---
+
+## Canonical Definition (from the Theory Reference)
+
+`Main_documentation_ANSYS/ANSYS_Mechanical_APDL_Theory_Reference.txt` (Release 2026 R1):
+
+**Section 3.2 "Large Strain" (lines 2746–2751):**
+> "When the strains in a material exceed more than a few percent, the changing geometry due to this deformation can no longer be neglected. Analyses which include this effect are called **large strain**, or **finite-strain**, analyses. A large strain analysis is performed in a static (`ANTYPE,STATIC`) or transient (`ANTYPE,TRANS`) analysis while flagging large deformations (`NLGEOM,ON`) when the appropriate element type is used."
+
+**Section 3.2.5 "Applicable Input" (lines 2930–2931):**
+> "**`NLGEOM,ON` activates large strain computations in those elements which support it. `NLGEOM,ON` also activates the stress-stiffening contribution to the tangent matrix.**"
+
+**Section 3.2.6 "Applicable Output" (lines 2933–2936):**
+> "For elements which have large strain capability, stresses (output as S) are **true (Cauchy) stresses** in the **rotated element coordinate system** (the element coordinate system follows the material as it rotates). Strains (output as EPEL, EPPL, etc.) are the **logarithmic or Hencky strains**, also in the rotated element coordinate system."
+
+**Section 3.3 "Large Rotation" (lines 2940–2945):**
+> "If the rotations are large but the mechanical strains (those that cause stresses) are small, then a large-rotation procedure can be used. A large-rotation analysis is performed in a static (`ANTYPE,STATIC`) or transient (`ANTYPE,TRANS`) analysis while flagging large deformations (`NLGEOM,ON`) when the appropriate element type is used."
+
+**Section 3.4.5 "Stress Stiffening — Applicable Input" (lines 3302–3306):**
+> "In a nonlinear analysis (`ANTYPE,STATIC` or `ANTYPE,TRANS`), the stress stiffness contribution is activated and then added to the stiffness matrix. When not using large deformations (`NLGEOM,OFF`), the rotations are presumed to be small and the additional stiffness induced by the stress state is included. When using large deformations (`NLGEOM,ON`), the **stress stiffness augments the tangent matrix, affecting the rate of convergence but not the final converged solution**."
+
+**Section 3.5 "General Element Formulations" (lines 3461–3463):**
+> "The **updated Lagrangian method** is applied to simulate geometric nonlinearities (accessed with `NLGEOM,ON`). Assuming all variables, such as coordinates xi, displacements ui, strains εij, stresses σij, velocities vi, volume V and other material variables have been solved for and are known at time t; one solves for a set of linearized simultaneous equations having displacements (and hydrostatic pressures in the mixed u-P formulation) as primary unknowns to obtain the solution at time t + Δt."
+
+**Section 3.6 "Stress Stiffening in General Formulation" (lines 3541–3543):**
+> "To achieve higher efficiency, the second term or stress stiffness is included only if requested for analyses with geometric nonlinearities (`NLGEOM,ON`, or `PSTRES,ON`), buckling analysis (`ANTYPE,BUCKLE`), or linear perturbation analysis (`PERTURB`)."
+
+---
+
+## Concrete Usage (from Example Tutorials)
+
+The command appears in **43 of the example tutorials** in the corpus. The following table is the curated set of 10 representative cases in `okf/topics/large-displacement-nlgeom.md` (Release 2026 R1):
+
+| Tutorial | Problem | File | Comment on command |
+|---|---|---|---|
+| td-38 | User material implementation (usermat.F), Neo-Hookean, static simple-shear of a block | `Exemples_ANSYS/td-38/sample_usr.dat` | `NLGEOM,ON` — large-deformation usermat |
+| td-56 | Nonlinear analysis of a threaded connection (static, 5 load steps, contact monitoring) | `Exemples_ANSYS/td-56/threaded_connection.dat` | `nlgeom,on` |
+| td-68 | Hydrostatic extrusion of a hyperelastic-plastic material (PLANE182, `tb,hyper,neo` + `tb,plastic,biso`, `NROPT,UNSYM`) | `Exemples_ANSYS/td-68/extrusion.dat` | `NLGEOM,1` |
+| td-42 | Wire crimping with general contact (transient `ANTYPE,4`, HHT) | `Exemples_ANSYS/td-42/wirecrimp.dat` | `nlgeom,on` |
+| td-61 | Compression of an underconstrained spring-coil | `Exemples_ANSYS/td-61/springcoil.dat` | `nlgeom,on` repeated (once per load case) |
+| td-25 | Cardiovascular stent modeling (static balloon-angioplasty, `NROPT,FULL`) | `Exemples_ANSYS/td-25/stent.dat` | `nlgeom,on` |
+| td-21 | Buckling and post-buckling of a ring-stiffened cylinder (`STABILIZE,CONSTANT,ENERGY`) | `Exemples_ANSYS/td-21/buckling.dat` | `nlgeom,on "Large deflection is activated"` |
+| td-64 | Fretting fatigue damage with automatic wear scaling (`NROPT,UNSYM`) | `Exemples_ANSYS/td-64/cylinderflat.dat` | `nlgeom,on` |
+| td-27 | Hot-rolling structural steel with 3D rezoning (`LDHI`/`RDB`) | `Exemples_ANSYS/td-27/Hot_Rolling_Model.dat` | `nlgeom,on "Turn on nonlinear geometry effects"` |
+| td-52 | Sequential embankment construction (two cases) (`ANTYPE,SOIL`, geostatic) | `Exemples_ANSYS/td-52/SequentialEmbankmentCase1.dat` + `Case2.dat` | `NLGEOM,ON "LARGE DEFORMATION TURNED ON"` |
+
+### Representative input fragments
+
+**1. Cable tension (`Exemples_ANSYS/td-32/acl_tension.dat:134`):**
+```
+/SOLU
+NLGEOM,ON         !Turn on large deformation effects
+AUTOTS,ON         !Automatic time stepping
+...
+```
+
+**2. MWE stack line — beam cable (`Exemples_ANSYS/models_examples/mwe_run_stackline/stackline_code_ANSYS_link.txt:59`):**
+```
+/SOL
+ANTYPE,0
+NLGEOM,1
+NSUBST,1,1,0 
+OUTRES,ALL,1
+TIME,1  
+AUTOTS,1
+PSTRES,1
+LNSRCH,ON              ! Line search helps cable-like problems
+SOLVE    
+```
+(Other MWEs — `stackline_code_ANSYS_link_nopretension.txt:59` and `stackline_code_ANSYS_beam.txt:52` — use `NLGEOM,1` similarly, showing the `1` alias is interchangeable with `ON`.)
+
+**3. Brake squeal — partial nonlinear perturbed modal (`Exemples_ANSYS/ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt:3370`):**
+```
+ANTYPE, STATIC            ! Perform static solve
+OUTRES, ALL, ALL          ! Write all element and nodal solution results
+NROPT, UNSYM              ! Specify unsymmetric Newton-Raphson option
+RESCONTROL,DEFINE,ALL,1   ! Control restart files
+NLGEOM, ON                ! Activate large deflection
+AUTOTS, ON                ! Auto time stepping turned on
+TIME, 1.0                 ! End time = 1.0 sec
+CMSEL,S,C1_R              ! Select target elements of the disc
+CMSEL,A,C2_R
+CM,E_ROTOR,ELEM           ! Form a component named E_ROTOR
+SOLVE                     ! Solve with prestress
+```
+The showcase text (lines 3343–3345) explains:
+> "1. Perform a **nonlinear, large-deflection static analysis (NLGEOM,ON)**. Use the **unsymmetric Newton-Raphson method (NROPT,UNSYM)**. Specify the restart control points needed for the linear perturbation analysis (RESCONTROL). Create components for use in the next step."
+
+**4. Coupled-field transient — friction heat (`Exemples_ANSYS/ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt:17690`):**
+Table 28.4 ("Solution Settings"):
+| Description of Setting and Comments | Solution Setting |
+|---|---|
+| Transient analysis. | `ANTYPE,4` |
+| Includes large-deflection effects or large strain effects, according to the element type. | `NLGEOM,ON` |
+| To speed up convergence in a coupled-field transient analysis, the structural dynamic effects are turned off. | `TIMINT,OFF,STRUC` |
+
+**5. Creep of lead-free solder (`Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:19440–19447`):**
+```
+! RAMP (LOAD STEP 2)
+NLGEOM,ON    ! Includes large-deflection effects
+RATE,ON     ! Perform implicit creep analysis
+TIME,150     ! Set load step end time
+KBC,0      ! Loads are ramped
+LDREAD,TEMP,,,TIME,0,'THERMAL','RTH'
+SOLVE
+! DWELL (LOAD STEP 3)
+NLGEOM,ON    ! Includes large-deflection effects
+AUTOTS,ON    ! Turn on auto time step
+KBC,1      ! Loads are step changed
+TIME,450     ! Set load step end time
+SOLVE      ! Solve load step
+```
+
+**6. Solder ball electromigration (`Exemples_ANSYS/ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt:25470`):**
+> "Geometric nonlinearity is activated (**NLGEOM,ON**), primarily to make **hydrostatic pressure available during postprocessing**. Loads are step-applied."
+
+**7. Contact detection method (`Exemples_ANSYS/ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt:16626`):**
+> "A nonlinear static analysis is performed in three load steps. **Large-deflection effects are included in the analysis via the command NLGEOM,ON.**"
+```
+antype,static     ! select static analysis
+nlgeom,on         ! include geometric nonlinearities 
+```
+
+**8. User material (UserMat) — co-rotational frame (`Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:20540`):**
+> "In analyses with **nonlinear geometry (NLGEOM,ON)**, the user material is formulated in a **co-rotational frame**, and the stress and algorithmic tangent must be calculated in this co-rotated frame."
+
+**9. Cyclic-sector prestressed modal (`Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:9184` and `9235`):**
+- Linear: "The linear (**NLGEOM,OFF**) prestressed modal frequencies of the cyclic sector obtained from the linear [perturbation] ..."
+- Nonlinear: "The nonlinear (**NLGEOM,ON**) prestressed modal frequencies obtained from the linear perturbation ..."
+→ Shows that `NLGEOM,OFF` and `NLGEOM,ON` are used **in opposite load steps** in the same model to switch between linear and nonlinear prestress baselines.
+
+**10. Rezoning (`Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:7877`):**
+> "**Rezoning requires a static analysis with geometric nonlinearity (NLGEOM,ON).**"
+
+**11. Large-strain hyperelastic (Theory Reference, lines 6418–6419):**
+> "To use small-deflection hyperelasticity in static and transient analyses, the large-deflection effects **must be deactivated by issuing the command `NLGEOM,OFF`**."
+→ Confirms that `NLGEOM,OFF` is the documented way to switch back off.
+
+**12. Inertia relief (Theory Reference, lines 28393–28408):**
+> "The nonlinearity can be material or large deformation (`NLGEOM,ON`) nonlinearity. In the case of `NLGEOM,ON`, the inertia force term is re-calculated at every substep to reflect the effects of updated geometry... `[B]` is recalculated by Equation 14.12 at every substep from the updated geometry to reflect the geometry change in NLGEOM,ON. Also, `[S]` is calculated incrementally at every substep to account for follower force effects (if any) if NLGEOM,ON is issued."
+
+**13. Beam188/189 elements (Theory Reference, lines 23531–23533 and 27617–27619):**
+> "The element includes stress stiffness terms, by default, in any analysis using large deformation (`NLGEOM,ON`). The stress stiffness terms provided enable the elements to analyze flexural, lateral and torsional stability problems (using eigenvalue buckling or collapse studies with arc length methods). **Pressure load stiffness (Pressure Load Stiffness (p. 45)) is included.**"
+
+**14. COMBIN14 (torsion spring) — special case (Theory Reference, lines 17726–17728):**
+> "In a large rotation problem (`NLGEOM,ON`), the coordinates do not get updated, as the nodes only rotate... Therefore, there are no large rotation effects."
+→ Not all element types fully exploit `NLGEOM,ON`; element-specific behavior applies.
+
+**15. Linear-perturbation restart — automatic coordinate update (Theory Reference, lines 34919–34920):**
+> "Upon the onset of the second SOLVE command, the **nodal coordinates are updated automatically** if the base analysis includes large-deflection effects (`NLGEOM,ON`). The program then calculates the static solution using the following the equation (similar to Equation 15.1 (p. 816)):"
+
+**16. Substructure expansion pass — NLGEOM forced OFF (Theory Reference, lines 35147–35148):**
+> "In the expansion pass, all material properties are assumed to be linear, and all contact statuses are frozen as in a linear application. **NLGEOM is turned OFF, even if the base analysis for the prestressed substructure generation pass is nonlinear.**"
+
+**17. Element matrix reformulation (Theory Reference, lines 16462–16463):**
+> "The element stiffness/conductivity, mass, and damping/specific heat, matrices ([Ke], [Me], [Ce]) are always reused from iteration to iteration, except when: 1. The full Newton-Raphson option (NROPT,FULL) is used, or for the first equilibrium iteration of a time step when the modified Newton-Raphson option (NROPT,MODI) is used and the element has either nonlinear materials or **large deformation (`NLGEOM,ON`) is active**."
+
+**18. Bifurcation buckling (Theory Reference, lines 33583–33584):**
+> "a large deflection analysis (NLGEOM,ON) is appropriate, see Large Rotation (p. 35). The buckling problem is formulated as an eigenvalue problem..."
+→ `NLGEOM,ON` is the **correct choice** for post-buckling / snap-through / collapse problems; `ANTYPE,BUCKLE` is only for linearized bifurcation.
+
+---
+
+## Summary of Verified Facts (corpus evidence)
+
+1. **Command syntax**: `NLGEOM,ON` / `NLGEOM,OFF` (also seen as `NLGEOM,1` / `NLGEOM,0`, `nlgeom,on` — case-insensitive). Single keyword, no additional arguments.
+
+2. **Scope**: issued in `/SOL` (Solution processor) before `SOLVE`. Not a model-prep or postprocessor command.
+
+3. **Function**:
+   - Activates **updated-Lagrangian** (large-deflection) analysis: nodal coordinates are updated at each substep and element stiffness matrices are re-formed from the deformed geometry.
+   - Activates **large-strain / finite-strain** computations in elements that support them (output as true/Cauchy stresses and logarithmic/Hencky strains in the rotated element coordinate system).
+   - Activates **stress-stiffening** (geometric stiffness) contribution to the tangent matrix.
+   - Makes **follower-load** and **hydrostatic-pressure** effects available.
+   - Enables **spin-softening** for rotating structures.
+   - Required for **rezoning** and **3D remeshing**.
+   - Required for **nonlinear prestressed modal / buckling / linear-perturbation** analyses.
+   - Required for **user materials** formulated in a co-rotational frame.
+
+4. **When NOT to use**: small-deflection analyses where rotations are small and only material nonlinearity (or no nonlinearity) is present — use `NLGEOM,OFF` (default). Hyperelastic small-deflection analyses explicitly require `NLGEOM,OFF`.
+
+5. **Accompanying commands** (always seen in the same block in the tutorials):
+   - `ANTYPE,STATIC` or `ANTYPE,TRANS` (or `ANTYPE,SOIL`)
+   - `NROPT,UNSYM` or `NROPT,FULL` or `NROPT,MODI` (Newton-Raphson option)
+   - `AUTOTS,ON` (automatic time stepping)
+   - `RESCONTROL,DEFINE,ALL,1` (when followed by a linear-perturbation restart)
+   - `TIME, ...` and `NSUBST, ...`
+   - `OUTRES,ALL,ALL`
+   - `PSTRES,ON` (when a subsequent prestressed modal/buckling is desired)
+   - `LNSRCH,ON` (line search — helps cable-like / contact problems)
+   - `STABILIZE,CONSTANT,ENERGY` (post-buckling arc-length stabilization)
+   - `KBC,0` or `KBC,1` (ramped vs step loads)
+   - `RATE,ON` (creep, when coupled)
+   - `TIMINT,OFF,STRUC` (coupled-field transient)
+   - `PERTURB,MODAL` / `ANTYPE,STATIC,RESTART,,,PERTURB` (downstream linear perturbation)
+
+6. **Element support**: only certain element types (SOLID185/186/187, SHELL181, BEAM188/189, PLANE182/183/184, HYPER143, COMBIN14, LINK180/181, SOLID285, etc.) fully support large strain. For other elements, `NLGEOM,ON` only adds stress-stiffening. Element-specific caveats apply (e.g., COMBIN14 torsion — no coordinate update; shell elements do not update reference plane for thickness change).
+
+7. **Aliases confirmed in corpus**: `NLGEOM,1` is used interchangeably with `NLGEOM,ON` (e.g. `extrusion.dat` in td-68, `stackline_code_ANSYS_link.txt:59`).
+
+8. **Reference files**:
+   - `okf/topics/large-displacement-nlgeom.md` — curated topic index (10 representative tutorials + reference docs).
+   - `okf/topics/index.md:13` — links to the topic.
+   - `okf/topics/driving-ansys-from-host-code.md:110, 368` — cross-references the topic in host-code driving context.
+   - `okf/log.md:208` — creation log.
+   - `Main_documentation_ANSYS/ANSYS_Mechanical_APDL_Theory_Reference.txt` (lines 2746, 2930, 2943, 3068, 3130, 3239, 3280, 3303, 3305, 3310, 3322, 3462, 3542, 6419, 16463, 17726, 23532, 27618, 28393, 28399, 28406, 28408, 28420, 31802, 33583, 34920, 34945, 35003, 35091, 35133, 35148) — theory sections 3.2 (Large Strain), 3.3 (Large Rotation), 3.4 (Stress Stiffening), 3.5 (General Element Formulations), 3.6 (Mixed u-P), 4 (Hyperelasticity), 13.14 (COMBIN14), 13.13 (BEAM188/189), 14.2 (Inertia Relief), 14.15 (Harmonic), 15.5 (Buckling), 15.8 (Linear Perturbation).
+   - `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` — Release 16.0 (SAS IP) example collection (43 tutorials using `NLGEOM,ON`).
+   - `Exemples_ANSYS/ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt` — Release 2026 R1 (ANSYS Inc.) showcase example collection (44 tutorials using `NLGEOM,ON`).
+   - `Exemples_ANSYS/td-32/acl_tension.dat`, `Exemples_ANSYS/models_examples/mwe_run_stackline/stackline_code_ANSYS_{link,link_nopretension,beam}.txt` — small standalone APDL scripts.
+   - PDFs (binary, not page-parsed, listed for completeness): `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.pdf`, `ANSYS_Mechanical_APDL_Basic_Analysis_Guide.pdf`, `ANSYS_Mechanical_APDL_Theory_Reference.pdf`, `ANSYS_Mechanical_APDL_Element_Reference.pdf`, `Ansys_Mechanical_APDL_Command_Reference.pdf`.

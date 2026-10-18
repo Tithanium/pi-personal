@@ -1,0 +1,148 @@
+I have all the verified evidence I need. Let me compose the final answer, organized per sub-ask with verbatim quotes and file:line cites.
+
+---
+
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\okf (index.md 2026-10-17, log.md 2026-10-17)
+
+## Which analysis-type command
+
+The transient analysis type is selected with `ANTYPE`. The Command Reference defines the value verbatim:
+
+- `Ansys_Mechanical_APDL_Command_Reference.txt:8356` — `ANTYPE,Antype,Status,LDSTEP,SUBSTEP,Action,--,PRELP` / "Specifies the analysis type and restart status."
+- `Ansys_Mechanical_APDL_Command_Reference.txt:8378` — `TRANS or 4` / "Perform a transient analysis. Valid for all degrees of freedom."
+
+In the tutorials both spellings are used. The canonical "full nonlinear transient" examples use `TRANS`:
+- `Exemples_ANSYS/td-12/Full_Transient_Analysis1.dat:24` — `antype,trans` `! Transient analysis`
+- `Exemples_ANSYS/td-17/impact_plastic.dat:60` — `antype,trans` `! Perform a transient analysis`
+- `Exemples_ANSYS/td-7/cam_shaft_assembly.dat:438` — `antype,trans` `! Full Transient Analysis`
+
+The alias `ANTYPE,4` appears identically in the other dynamics tutorials: `td-42/wirecrimp.dat:113` (`antype,4  ! transient analysis`), `td-24/tire_hsfld242.dat:343`, `td-61/springcoil.dat:529,599`, `td-19/DiggerArm-Flexible.dat:32`.
+
+**Large deflections are a separate switch** — for your "large deflections" requirement you additionally issue `NLGEOM`:
+- `Ansys_Mechanical_APDL_Command_Reference.txt:51992` — `NLGEOM,Key` / "Includes large-deflection effects in a static or full transient analysis."
+- `Ansys_Mechanical_APDL_Command_Reference.txt:52009` — `ON` / "Includes large-deflection (large rotation) effects or large strain effects, according to the element type." (default is `OFF`).
+- Confirmed in the nonlinear transient examples: `td-17/impact_plastic.dat:61` — `nlgeom,on  ! Turn on large deflection`; `td-42/wirecrimp.dat:114` — `nlgeom,on  ! Turn on Large Deformation Effects`; `td-7/cam_shaft_assembly.dat:441` — `nlgeom,on  ! Turn on Large Deformation Effects`. The bundle's topic file `topics/large-displacement-nlgeom.md:11` summarizes: "`NLGEOM,ON` (alias `NLGEOM,1`) … element stiffness is recomputed from the deformed configuration and includes geometric stiffness effects (SSAT/KG) so it is required wherever rotations, slenderness effects, buckling margins or large strain matter."
+
+**Full method (not mode superposition):** the "full transient" is `TRNOPT,full`:
+- `Ansys_Mechanical_APDL_Command_Reference.txt:84843` — `TRNOPT,Method,MAXMODE,InitialAcc,MINMODE,MCFwrite,TINTOPT,VAout,DMPSFreq,EngCalc,MCkey` / "Specifies transient analysis options."
+- `Ansys_Mechanical_APDL_Command_Reference.txt:84857` — `FULL` / "Full method (default)." and `MSUP` / "Mode-superposition method."
+- `Exemples_ANSYS/td-12/Full_Transient_Analysis1.dat:28` — `trnopt,full,,,,,hht` `! HHT time integration method`; `td-42/wirecrimp.dat:116` — `trnopt,full,,,,,hht`.
+
+## How to control the time stepping
+
+Two parallel mechanisms are in play, both verified in the examples:
+
+**Automatic time stepping (preferred for nonlinear):**
+- `Ansys_Mechanical_APDL_Command_Reference.txt:9983` — `AUTOTS,Key` / "Specifies whether to use automatic time stepping or load stepping." `ON` = "Use automatic time stepping (default)." Note: "If Key = ON, both time step prediction and time step bisection will be used."
+- `Exemples_ANSYS/td-12/Full_Transient_Analysis1.dat:31` — `autots,on` `! Turn on automatic time stepping`
+- `Exemples_ANSYS/td-7/cam_shaft_assembly.dat:443` — `autots,on` `! Automatic time stepping is turned on.`
+
+With automatic stepping you bound the step size:
+- `Ansys_Mechanical_APDL_Command_Reference.txt:22055` — `DELTIM,DTIME,DTMIN,DTMAX,Carry,ForceKey` / "Specifies the time step sizes to be used for the current load step." `DTIME` = "Time step size for this step. If automatic time stepping is used (AUTOTS,ON), DTIME is the starting time substep." `DTMIN` = "Minimum time step (if automatic time stepping is used)"; `DTMAX` = "Maximum time step (if automatic time stepping is used)."
+  - Example: `td-12/Full_Transient_Analysis1.dat:32` — `deltim,0.005,0.0005,0.005,off` `! Define time steps (initial, min, max)`.
+  - A much finer, stiffer example: `td-42/wirecrimp.dat:129` — `deltim,1e-007,1e-11,1e-005`.
+- The alternative `NSUBST` form: `Ansys_Mechanical_APDL_Command_Reference.txt:54697` — `NSUBST,NSBSTP,NSBMX,NSBMN,Carry` / "Specifies the number of substeps to be taken this load step." `NSBSTP` = "Number of substeps … If automatic time stepping is used (AUTOTS,ON), NSBSTP defines the size of the first substep."; `NSBMX` = "Maximum number of substeps (that is, the minimum time step size) if automatic time stepping is used"; `NSBMN` = "Minimum number of substeps (that is, the maximum time step size)".
+  - Example: `td-17/impact_plastic.dat:72` — `nsub,100,10000,100` `! Initial,max,min number of substeps`; `td-7/cam_shaft_assembly.dat:445` — `nsub,300,1000,100`.
+
+**Manual / fixed stepping** is simply `ANTYPE,TRANS` + a fixed `DELTIM`/`NSUBST` with `AUTOTS,OFF` (not explicitly shown as OFF in these examples; OFF is the documented option at `Ansys_Mechanical_APDL_Command_Reference.txt:9991`).
+
+**The end time of the load step** is set with `TIME`:
+- `Exemples_ANSYS/td-12/Full_Transient_Analysis1.dat:33` — `time,14.99` `! Define simulation end time`
+- `Exemples_ANSYS/td-17/impact_plastic.dat:71` — `time,80e-6` `! End time`
+- `Exemples_ANSYS/td-42/wirecrimp.dat:130` — `time,3.35e-4`
+
+**Ramped vs stepped loading within the step:**
+- `Ansys_Mechanical_APDL_Command_Reference.txt:42256` — `KBC,KEY,OMGSQRDKEY` / "Specifies ramped or stepped loading within a load step." `0` = "Loads are linearly interpolated (ramped) … default"; `1` = "Loads are step changed (stepped) at the first substep … Useful for rate-dependent behavior (for example, creep, viscoplasticity, etc.) or transient load steps only."
+  - Important default: for a transient with transient effects on (`TIMINT,ON`), loading is step-applied by default: `Ansys_Mechanical_APDL_Command_Reference.txt:42284` — "The loading is step-applied for transient analysis with transient effects included (ANTYPE,TRANS and TIMINT,ON; TIMINT,ON is the default for transient analysis)." All the nonlinear transient examples still issue `kbc,1` explicitly: `td-12/Full_Transient_Analysis1.dat:25`, `td-42/wirecrimp.dat:115`, `td-7/cam_shaft_assembly.dat:440`.
+
+**Turning transient (mass/inertia) effects on** — relevant so the solve is genuinely dynamic, not quasi-static:
+- `Ansys_Mechanical_APDL_Command_Reference.txt:84307` — `TIMINT,Key,Lab` / "Turns on transient effects." `ON` = "Include transient (mass or inertia) effects."
+  - `td-42/wirecrimp.dat:132` — `timint,on` `! Turn on time integration effects`; `td-7/cam_shaft_assembly.dat:444` — `timint,on`. (The `td-12` example relies on the default `TIMINT,ON` and does not issue it.)
+
+**A time-varying load curve** (your "fast time-varying load") is applied as a TABLE keyed on `TIME`, not just a single end value:
+- `topics/multi-step-loading.md:11` — "a single transient solve ramps through a time-history input: `ANTYPE,TRANS` with `AUTOTS,on`/`DELTIM` time stepping over a `*DIM,...TABLE,...,TIME` load curve (td-12, td-7, td-17)."
+- Concrete: `td-7/cam_shaft_assembly.dat:407-412` —
+  ```
+  *DIM,load,TABLE,2,1,1,TIME,
+  load(1,0,1) = 0.
+  load(2,0,1) = 1.
+  load(1,1,1) = 0.
+  load(2,1,1) = 6.28318530717959
+  ```
+  then `dj,all,rotz,%load%` (`cam_shaft_assembly.dat:414`). The td-12 acceleration history is read in as a 1499-row `TABLE` on `time` (per `topics/multi-step-loading.md:14`). Alternatively, multi-load-step stacking with repeated `TIME`/`SOLVE` is shown in td-24 (`tire_hsfld242.dat:343-400`) and td-52.
+
+## How to control the transient integration
+
+**Time-integration algorithm** (HHT vs Newmark) is the `TINTOPT` field of `TRNOPT`:
+- `Ansys_Mechanical_APDL_Command_Reference.txt:84879` — `TINTOPT` / "Time integration method for the transient analysis:" with `NMK or 0` = "Newmark algorithm (default)" and `HHT or 1` = "HHT algorithm (valid only for the full transient method)."
+- Every nonlinear-transient example uses HHT: `td-12/Full_Transient_Analysis1.dat:28` — `trnopt,full,,,,,hht`; `td-17/impact_plastic.dat:62` — `trnopt,full, , , , ,HHT  ! Full method with HHT algorithm`; `td-42/wirecrimp.dat:116` — `trnopt,full,,,,,hht`.
+
+**Numerical-damping / amplitude-decay factor** is set with `TINTP` (the first field `GAMMA`):
+- `Ansys_Mechanical_APDL_Command_Reference.txt:84409` — `TINTP,GAMMA,ALPHA,DELTA,THETA,OSLM,TOL,OSLM2,--,AVSMOOTH,ALPHAF,ALPHAM` / "Defines transient integration parameters."
+- `Ansys_Mechanical_APDL_Command_Reference.txt:84420` — `GAMMA` / "Amplitude decay factor for 2nd order transient integration, for example, structural dynamics (used only if ALPHA, DELTA, ALPHAF, and ALPHAM are blank …). Defaults to 0.005." It also accepts application labels: `IMPA` (Impact), `HISP` (High speed dynamic), `MOSP` (Moderate speed), `LOSP` (Low speed), `QUAS` (Quasi-static) — "the program automatically sets the transient dynamic solver algorithm and settings based on the intended application."
+  - Examples (numeric `GAMMA`): `td-17/impact_plastic.dat:63` — `tintp,0.1  ! Damping value`; `td-12/Full_Transient_Analysis1.dat:30` — `tintp,0.0`; `td-42/wirecrimp.dat:117` — `tintp,0.1  ! Numerical Damping`; `td-24/tire_hsfld242.dat:348` — `tintp,0.15  ! amplitude decay factor or numerical damping`.
+
+**Physical (Rayleigh) damping** is separate from the numerical `TINTP` decay:
+- `Ansys_Mechanical_APDL_Command_Reference.txt:6110` — `ALPHAD,VALUE,Auto-adjust,Energy Ratio` / "Defines the mass matrix multiplier for damping."
+- `Ansys_Mechanical_APDL_Command_Reference.txt:10474` — `BETAD,VALUE` / "Defines the stiffness matrix multiplier for damping."
+  - `td-12/Full_Transient_Analysis1.dat:43-44` — `alphad,0.303921  ! Alpha damping` / `betad,0.000185  ! Beta damping`
+  - (For a rate/harmonic context `DMPRAT` is used instead, e.g. `td-12/Response_Spectrum_Analysis_A7.dat:68` — `dmprat,0.01`, but for full transient the relevant pair is `ALPHAD`/`BETAD`.)
+
+**Optional stabilization** (useful if the path collapses) — `Ansys_Mechanical_APDL_Command_Reference.txt:79352` — `STABILIZE,Key,Method,VALUE,SubStpOpt,FORCELIMIT,RECALCDAMP` / "Activates stabilization for all elements that support nonlinear stabilization." (`OFF` is the default; `CONSTANT`/`REDUCE` activate it.) In td-42 it is turned off: `td-42/wirecrimp.dat:133` — `stabilize,off`.
+
+**Convergence / cut-back controls** for the nonlinear iterations (from `topics/automatic-stop-criteria.md`): `CNVTOL` sets force/displacement tolerances (e.g. `td-52` tight pass `cnvtol,u,,1e-8` / `cnvtol,f,,1e-8`), `CUTCONTROL,PLSLIMIT,...` forces time-step cut-back on plastic-strain limits (e.g. `td-42/wirecrimp.dat:122` — `cutcontrol,plslimit,.9`), and `NCNV,2` "terminates the analysis but not the program execution."
+
+## How to handle initial conditions
+
+`IC` sets nodal initial conditions, including velocity and acceleration labels for transient:
+- `Ansys_Mechanical_APDL_Command_Reference.txt:40507` — `IC,NODE,Lab,VALUE,VALUE2,NEND,NINC,LSIC` / "Specifies initial conditions at nodes."
+- The transient-specific labels (verbatim): "For structural static and transient analyses, specify translational and rotational velocities as initial conditions using these labels: `VELX, VELY, VELZ` (translational velocities); `OMGX, OMGY, OMGZ` (rotational velocities). For structural transient analysis, specify translational and rotational accelerations as initial conditions using these labels: `ACCX, ACCY, ACCZ` (translational accelerations); `DMGX, DMGY, DMGZ` (rotational accelerations)."
+- A worked impact example sets an initial velocity on the whole body before `SOLVE`: `td-17/impact_plastic.dat:57-60` —
+  ```
+  ! Initial conditions
+  esel,s,type,,1
+  nsle
+  ic,all,uz,,-227                    ! Initial  velocity to all solid nodes
+  ```
+  (same in `impact_elastic.dat:52` and `impact_rigid.dat:82,85` — note the rigid-body case also seeds the pilot node `ic,9999,uz,,-227`.)
+
+**Initial-acceleration flag:** if you need the solver to compute initial accelerations, `TRNOPT`'s `InitialAcc` field accepts `INIL` — `Ansys_Mechanical_APDL_Command_Reference.txt:84858` — "INIL: Calculate initial acceleration for a full transient analysis using the lumped mass matrix." (none of the examples set it; default is that they are not calculated.)
+
+## How to handle results output
+
+**What gets written to the database / results file** is controlled by `OUTRES`:
+- `Ansys_Mechanical_APDL_Command_Reference.txt:56596` — `OUTRES,Item,Freq,Cname, -- ,NSVAR,DSUBres` / "Controls the solution-result data written to the database." `ALL` = "All solution items except LOCI, SVAR, and NAR (default)"; the transient-specific items are `V` = "Nodal velocity (applicable to structural transient analysis only (ANTYPE,TRANS))" and `A` = "Nodal acceleration (applicable to structural transient analysis only)."
+- Examples:
+  - All data every substep: `td-17/impact_plastic.dat:73` — `outres,all,all  ! Writes all solution data for all substeps`.
+  - Velocity/acceleration explicitly: `td-17/impact_elastic.dat:67-69` — `outres,nsol,all`, `outres,v,all  ! Writes velocities for all substeps`, `outres,a,all  ! Writes accelerations for all substeps`.
+  - A periodic-sampling form (every Nth substep): `td-7/cam_shaft_assembly.dat:446` — `outres,all,-20`; `td-42/wirecrimp.dat:121` — `outres,all,-10`.
+
+**Reserving result sets** so enough sets are kept for a long transient: `td-12/Full_Transient_Analysis1.dat:9` — `/config,nres,15000` `! Allow sufficient number of sets on the results file`.
+
+**Post-processing time histories** use `/post26` with `NSOL`/`PRVAR`/`PLVAR` (and `*GET` to extract extrema):
+- `td-17/impact_plastic.dat:106-111` — `/post26` … `nsol,4,75,u,z,Z Displacement` … `*get,ZDisplacement,vari,4,extrem,vmin`.
+- `td-17/impact_elastic.dat:91-111` — `nsol,2,75,u,z,uztop` … `prvar,2,3  ! Print displacement and velocity versus time`, `plvar,2,4`, `plvar,6,7,8  ! energies versus time`.
+- The bundle's topic `topics/multi-step-loading.md:14-15` confirms `/post26` + `prvar` (displacement/velocity vs time) as the standard transient output path (td-12, td-17). The `concepts/nodes-of-a-line-all-steps.md` concept documents the `SET`-by-ordinal loop over all result sets for extracting a node's values at every saved step, with the `*VGET` selection constraint and `*CFOPEN`/`*VWRITE` sidecar for host export.
+
+**A representative minimal "nonlinear full transient" skeleton**, assembled directly from the verified commands (td-17 `impact_plastic.dat` is the closest single-file template for a fast, large-deflection, time-varying load):
+
+```
+/solu
+antype,trans            ! transient (ANTYPE,TRANS = value 4)
+nlgeom,on               ! large deflection / large rotation
+trnopt,full,,,,,hht     ! full method, HHT time integration
+tintp,0.1               ! amplitude-decay (numerical damping) factor
+timint,on               ! include mass/inertia (transient) effects
+autots,on               ! automatic time stepping
+deltim,<init>,<min>,<max>,off   ! e.g. deltim,0.005,0.0005,0.005,off
+time,<t_end>            ! load-step end time
+kbc,1                   ! stepped (or kbc,0 for ramped)
+alphad,<a> ; betad,<b>  ! Rayleigh damping (optional)
+outres,all,all          ! write full solution every substep (or v/a)
+solve
+finish
+```
+
+---
+
+**Caveats on verification status:** All command syntax above is verified two ways — (a) verbatim from the on-disk Command Reference text mirror (`Main_documentation_ANSYS/Ansys_Mechanical_APDL_Command_Reference.txt`, Release 2026 R1) and (b) from the actual tutorial `.dat` sources in `Exemples_ANSYS/`. The topic files (`topics/large-displacement-nlgeom.md`, `topics/multi-step-loading.md`, `topics/automatic-stop-criteria.md`) are curated 2026-09-21 and their *manual relevance* notes are explicitly "relevance by guide title; not page-verified" (the PDFs are binary and not page-parsed) — so I leaned on the `.txt` mirror and the tutorial sources for the syntax, which are the verified ground truth here. The specific damping/coefficient numbers in the examples (e.g. `alphad,0.303921`) are tutorial-specific values, not general rules. The bundle does not contain a page-parsed copy of the *Basic/Structural Analysis Guide* transient chapter, so higher-level "how to choose DELTIM for convergence" guidance is not quoted verbatim from a manual — it is only inferable from the example patterns shown.

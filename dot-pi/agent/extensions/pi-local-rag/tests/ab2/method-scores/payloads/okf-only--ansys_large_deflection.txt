@@ -1,0 +1,168 @@
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\okf (index.md 2026-09-21, log.md 2026-10-17)
+
+## Analysis setup (thin plate / long slender bar in bending — nonlinear large-deflection STATIC)
+
+The dominant bundle documents the analysis-type and geometry switch for exactly this case. Static nonlinear-geometry is the standard recipe used across the verified large-deformation tutorials:
+
+```apdl
+/SOLU
+ANTYPE,STATIC          ! (default; several tutorials use antype,0 explicitly — see multi-step-loading.md:20)
+NLGEOM,ON              ! alias: NLGEOM,1
+```
+
+Evidence from the bundle:
+
+> "`NLGEOM,ON` (alias `NLGEOM,1`) is the APDL switch that enables large-deflection/large-strain (nonlinear geometry) behavior: element stiffness is recomputed from the deformed configuration and includes geometric stiffness effects (SSAT/KG) so it is required wherever rotations, slenderness effects, buckling margins or large strain matter." — `topics/large-displacement-nlgeom.md:11`
+
+> "In the tutorials verified here it is turned on for every large-deformation case reviewed, under static, transient, soil (ANTYPE,SOIL) and forming analyses" — `topics/large-displacement-nlgeom.md:11`
+
+Static-large-deflection instances verified in the bundle (closest analogues to "thin plate / slender bar in bending"):
+
+| Tutorial | Static? | NLGEOM spelling | Extra controls | File:line evidence |
+|---|---|---|---|---|
+| td-25 (stent, balloon-angioplasty load steps) | yes | `nlgeom,on` | `nropt,full` | `topics/large-displacement-nlgeom.md:20` |
+| td-56 (threaded connection, 5 load steps) | yes | `nlgeom,on` | contact monitoring | `topics/large-displacement-nlgeom.md:16` |
+| td-64 (fretting fatigue, cylinder/flat) | yes (`antype,0`) | `nlgeom,on` | `nropt,unsym`, `cutcontrol,dsplimit,0.1` | `topics/large-displacement-nlgeom.md:22`, `topics/automatic-stop-criteria.md:35` |
+| td-21 (ring-stiffened cylinder buckling) | yes | `nlgeom,on "Large deflection is activated"` | `stabilize,constant,energy,0.00012` (post-buckling only) | `topics/large-displacement-nlgeom.md:21`, `topics/automatic-stop-criteria.md:16` |
+| td-68 (axisymmetric extrusion) | yes | `NLGEOM,1` | `NROPT,UNSYM`, `CUTCONTROL,PLSLIMIT,1`, `CUTCONTROL,NOITERPREDICT,1` | `topics/large-displacement-nlgeom.md:17`, `topics/automatic-stop-criteria.md:24` |
+| td-42 (wire crimping) | transient (`antype,4`, HHT) | `nlgeom,on` | `cutcontrol,plslimit,.9` | `topics/large-displacement-nlgeom.md:18`, `topics/automatic-stop-criteria.md:20` |
+| td-52 (sequential embankment, SOIL) | soil | `NLGEOM,ON "LARGE DEFORMATION TURNED ON"` | `cnvtol,u`/`cnvtol,f` two-regime | `topics/large-displacement-nlgeom.md:24`, `topics/automatic-stop-criteria.md:22` |
+
+Load-steps (TIME / SOLVE sequence) for the bending load history follow `topics/multi-step-loading.md:11-21`. `KBC,1` steps the load between substeps; `KBC,0` ramps it (both confirmed; default KBC=0 ramps linearly between time bounds — see also `topics/driving-ansys-from-host-code.md:313`).
+
+## Solution control commands for robust convergence
+
+### 1. Automatic time stepping / substeps
+
+The bundle documents `AUTOTS,ON` (and `NSUBST` + `DELTIM`) as the verified auto-stepping controls:
+
+- `topics/multi-step-loading.md:11`: "a single transient solve ramps through a time-history input: `ANTYPE,TRANS` with `AUTOTS,on`/`DELTIM` time stepping over a `*DIM,...TABLE,...,TIME` load curve"
+- `topics/multi-step-loading.md:16`: td-7 `cam_shaft_assembly.dat:407` — "`antype,trans`, `kbc,1` stepped loading, `time,1`, `autots,on`, `timint,on`, `solve` with a `*DIM,load,TABLE,...,TIME` load table"; its cdb sets `ANTYPE,4`, `NSUBST,300,1000,50`, `TIME,1`
+- `topics/multi-step-loading.md:21`: td-64 static — "two explicit load steps commented 'SOLVE FOR LS 1 OF 2' and 'LS 2 OF 2': `deltim,0.1,...`, `time,1.`→`solve` then `deltim,0.002,...`, `time,4.`→`solve`" (`cylinderflat.dat:157-221`)
+- `topics/multi-step-loading.md:31` (verified command list): `ANTYPE` (`TRANS`/`0`/`SOIL`), `SOLVE`, `TIME`, `KBC` (`0`/`1`), `NSUBST`, `DELTIM`, `AUTOTS`, `TINTP`/`TRNOPT,...,HHT`, `TBFIELD,TIME`
+
+Verified usage pattern for a robust static nonlinear solve (from td-64 / td-52 / td-7 analogues):
+
+```apdl
+NSUBST,NMIN,NMAX,NCYC      ! min, max, cycle — e.g. NSUBST,300,1000,50 (td-7 cdb)
+DELTIM,TINC,DTMAX,DTMIN,STPCYC   ! e.g. DELTIM,0.1 (td-64 LS1), DELTIM,0.002 (td-64 LS2)
+AUTOTS,ON                  ! let the solver cut time when convergence is hard
+KBC,0                      ! ramp load linearly (default); use KBC,1 for stepped
+```
+
+Note: `topics/automatic-stop-criteria.md:35` lists `SOLCONTROL,ON` as a verified command in td-48 (`at_rest_pressure_state.inp`, `active_pressure_state.inp`, `passive_pressure_state.inp`) and the Command Reference page is cited as covering "syntax of NCNV, CNVTOL, CUTCONTROL, ARCLEN, SOLCONTROL" (`topics/automatic-stop-criteria.md:29`) — but no per-argument semantics are extracted from the PDF in the bundle.
+
+### 2. Line search
+
+**NOT VERIFIED in this bundle.** I grepped the entire okf tree (`okf/topics`, `okf/concepts`, `okf/examples`, `okf/log.md`, `okf/index.md`) case-insensitively for `line.?search|linesearch|LINESEARCH` and got zero matches. The bundle does **not** contain a concept page or tutorial citation for the `LINESEARCH` command. Its page in the Command Reference is not extracted. Do not treat any line-search syntax as verified here — consult the Command Reference PDF directly (listed at `documentation/index.md`) before quoting it in a script.
+
+### 3. Newton-Raphson option (`NROPT`)
+
+Two variants verified in the bundle for static nonlinear solves:
+
+- `NROPT,UNSYM` — quasi-Newton, unsymmetric tangent stiffness matrix; faster, used in td-68 and td-64.
+  - `topics/large-displacement-nlgeom.md:17`: "td-68 … `NLGEOM,1` in `extrusion.dat` (PLANE182, `tb,hyper,neo` + `tb,plastic,biso`, **`NROPT,UNSYM`**)"
+  - `topics/large-displacement-nlgeom.md:22`: "td-64 … `nlgeom,on` in `cylinderflat.dat` (static, **`nropt,unsym`**)"
+- `NROPT,FULL` — full Newton-Raphson (symmetric tangent), most robust at the cost of more iterations; used in td-25.
+  - `topics/large-displacement-nlgeom.md:20`: "td-25 … `nlgeom,on` in `stent.dat` (static balloon-angioplasty load steps, **`nropt,full`**)"
+- `topics/large-displacement-nlgeom.md:37`: "Large-deformation context confirmed alongside NLGEOM: hyperelastic/large-plastic materials (td-38, td-68), contact with **NROPT,UNSYM or full NR** (td-56, td-61, td-64, td-25, td-42), post-buckling stabilization (td-21), rezoning (td-27) and soil/geostatic (td-52)."
+
+For a single-structure thin-plate / slender-bar bending case (no contact), the bundle's own evidence suggests starting with `NROPT,FULL` (most robust) and only switching to `NROPT,UNSYM` if you accept the speed/robustness tradeoff — that choice is made on the basis of which tutorials pair each variant with which physics, not from a verified "rule" in the bundle.
+
+### 4. Convergence criteria (`CNVTOL`)
+
+Verified semantics (`topics/automatic-stop-criteria.md:11`):
+
+> "`CNVTOL` sets per-criterion convergence tolerances (force F, displacement U, heat, fluid volume DVOL, hydrostatic displacement HDSP, reaction rate RATE) that decide when a nonlinear iteration counts as converged"
+
+Verified forms in the tutorials (each directly quotable):
+
+| Form | Where | Meaning per bundle |
+|---|---|---|
+| `cnvtol,f`, `cnvtol,u` | `topics/automatic-stop-criteria.md:17` (td-24 `tire_hsfld242.dat:357-360`) | default force + displacement tolerances |
+| `CNVTOL,F,1E-02` | `topics/automatic-stop-criteria.md:19` (td-32 `acl_rotation.dat:158`, `acl_flexion.dat:152`) | relax force tolerance to 1 % of load |
+| `cnvtol,u,,1e-8` / `cnvtol,f,,1e-8` | `topics/automatic-stop-criteria.md:22` (td-52) | tight regime |
+| `cnvtol,u,,5e-3` / `cnvtol,f,,1e-3` | `topics/automatic-stop-criteria.md:22` (td-52) | looser regime for a later pass |
+| `CNVTOL,U,1.0,5e-5,1,,` | `topics/automatic-stop-criteria.md:23` (td-55 `inverse_analysis.dat:29,109`) | displacement tolerance 5e-5 |
+| `cnvtol,f,,5.d-1` | `topics/automatic-stop-criteria.md:35` (td-51) | force tolerance 0.5 (relaxed) |
+| `cnvtol,heat,1,1e-5` | `topics/automatic-stop-criteria.md:35` (td-35) | thermal analogue |
+| `CNVTOL,M,,0.01` | `topics/automatic-stop-criteria.md:35` (td-40) | mass-conservation analogue |
+| `cnvtol,rate,,,,1e-3` | `topics/automatic-stop-criteria.md:35` (td-47) | reaction-rate analogue |
+
+For the thin-plate / slender-bar static bending case, the bundle's verified recipe (from the closest analogue td-52, a multi-load-step structural case) is a tight `CNVTOL,U`/`CNVTOL,F` pair — see the "tight pass" line above.
+
+### 5. Auto-stop / cut-back / fate-of-divergence controls
+
+Verified commands and their semantics (`topics/automatic-stop-criteria.md:11`):
+
+> "`NCNV` decides the fate of a non-converged or diverging solution — e.g. `NCNV,2` keeps the program running while terminating only the analysis — which is also how a collapse load limit is detected (td-49); `CUTCONTROL` imposes cut-back limits (PLS plastic strain, DPL plastic displacement, DSP displacement) that force automatic time-step cuts; and `STABILIZE` adds artificial stabilization energy so a post-buckling path can still be followed (td-21)."
+
+Verified usages:
+
+- `NCNV,2` (terminate analysis but **not** program) — `topics/automatic-stop-criteria.md:15,16,18,21` (td-2 line 15, td-21 line 159, td-27 line 111, td-49 line 27). td-2 also sets `ncnv,1` later (`:15`, "line 43").
+- `CUTCONTROL,PLSLIMIT,.9` — td-42 `wirecrimp.dat:122` (`:20`)
+- `CUTCONTROL,PLSLIMIT,1` — td-68 `extrusion.dat:160` (`:24`)
+- `CUTCONTROL,NOITERPREDICT,1` — td-68 `extrusion.dat:161` (`:24`) — disables the iteration predictor
+- `cutcontrol,dsplimit,0.1` — td-64 `cylinderflat.dat` (`:35`)
+- `CUTCONTROL,DPPLMT,1.1*DP` — td-46 `Subsidence_G3D_Large.inp` (`:35`)
+- `CUTCONTROL,PLSLIMIT,10d10` — td-69 `CRA.dat` (`:35`)
+- `STABILIZE,CONSTANT,ENERGY,0.00012` — td-21 `buckling.dat:171` (`:16`) — post-buckling energy stabilization; only needed if the bar/plate actually buckles
+- `SOLCONTROL,ON` — td-48 three variants (`:35`) — exact argument semantics not extracted
+
+### 6. Arc-length (`ARCLEN`) — explicitly NOT verified
+
+`topics/automatic-stop-criteria.md:36`:
+
+> "Arc-length command `ARCLEN` was NOT found in any `.dat`/`.inp` tutorial source; post-buckling in td-21 is instead handled with `ncnv,2` + `stabilize` — arc-length usage in this library is 'not verified'."
+
+So if the slender bar is expected to buckle and follow a post-buckling path, the bundle's verified approach is `NCNV,2` + `STABILIZE,CONSTANT,ENERGY,<val>` (td-21 pattern) rather than `ARCLEN` — and any `ARCLEN` syntax must be taken from the Command Reference PDF, not from this bundle.
+
+## What the bundle does NOT cover for this question
+
+- **Line search** — no page, no tutorial citation, no concept file. (Grep over the whole okf tree returned 0 matches.)
+- **Full `CNVTOL` argument table** (the 6-field form `CNVTOL,Criterion,Type,Value1,Value2,Switch`) — only the specific forms above are quoted; the generic syntax page in the Command Reference is not extracted.
+- **`SOLCONTROL` argument semantics** — only `SOLCONTROL,ON` is verified (`topics/automatic-stop-criteria.md:35`); the rest of the syntax (which controls it actually toggles, the AUTO/ALPHA/UNSYM subfields) is not in the bundle.
+- **`NROPT` full option list** (`UNSYM`, `FULL`, `MODIFIED`, etc.) — only `UNSYM` and `FULL` are evidenced; the complete argument table from the Command Reference is not extracted.
+- **`AUTOTS` argument list** (`AUTOTS,ON/OFF`, `AUTOTS,ON,<limit>`, etc.) — only `AUTOTS,ON` (no-arg) is evidenced in td-7 and the topic summary; the full syntax page is not extracted.
+- **`DELTIM`/`NSUBST` full argument tables** — only the specific value lists above are quoted.
+- **Element-specific options for large rotation** (e.g., SHELL181 vs SHELL281 KEYOPTs, BEAM188 vs BEAM288) — the bundle has no concept page on element selection for a slender bar in bending; see `documentation/index.md` (Element Reference PDF) which is not page-parsed.
+
+## Practical skeleton (synthesised from verified pieces)
+
+Assembled strictly from commands the bundle has verified, in the order they appear in the verified tutorial patterns:
+
+```apdl
+! PREP7 — geometry, material (e.g. mp,ex), element (shell or beam for bending), mesh
+
+/SOLU
+ANTYPE,STATIC          ! td-64 antype,0 ; multi-step-loading.md:20
+NLGEOM,ON              ! large-displacement-nlgeom.md:11,35 (alias NLGEOM,1)
+NROPT,FULL             ! large-displacement-nlgeom.md:20 (td-25); or NROPT,UNSYM (:17,:22)
+
+! Convergence / stop controls — automatic-stop-criteria.md
+NCNV,2                 ! :15,16,18,21 (terminate analysis, keep program)
+CNVTOL,U,1.0,1e-8,1,,  ! :22 (tight regime of td-52); CNVTOL,F analogous
+! CNVTOL,F,1.0,1e-8,1,,
+
+! Auto time stepping — multi-step-loading.md:11,16,31
+AUTOTS,ON              ! multi-step-loading.md:16 (td-7)
+NSUBST,300,1000,50     ! multi-step-loading.md:16 (td-7 cdb)
+DELTIM,0.001,0.005,1e-5,1   ! multi-step-loading.md:20-21 pattern (td-64/td-8)
+KBC,0                  ! multi-step-loading.md:11 (ramp load; KBC,1 for stepped)
+
+! Optional cut-back / stabilise — only if plastic / buckling expected
+! CUTCONTROL,PLSLIMIT,<limit>   ! :20,:24,:35
+! CUTCONTROL,DSPLIMIT,<limit>   ! :35
+! STABILIZE,CONSTANT,ENERGY,<val>  ! :16 (post-buckling only)
+
+TIME,1.0
+! ... apply loads (SFL/SF/F/BCs) ...
+SOLVE
+
+TIME,2.0
+SOLVE
+! ...
+FINISH
+```
+
+Every line above maps to a bundle citation; the `LINESEARCH` line is deliberately **absent** because the bundle contains no verified evidence for it.

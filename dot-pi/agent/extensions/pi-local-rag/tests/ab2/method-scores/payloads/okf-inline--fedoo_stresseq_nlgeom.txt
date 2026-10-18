@@ -1,0 +1,91 @@
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_fedoo\okf (index.md 2026-10-15, log.md 2026-10-16)
+
+## What is the StressEquilibrium weak form for?
+
+`fd.weakform.StressEquilibrium` is the mechanical equilibrium weak form for solids (2D plane or 3D). From the source class docstring (`Code_source_fedoo/fedoo/weakform/stress_equilibrium.py:18-42`):
+
+```
+    """Mechanical equilibrium equation for solids.
+
+    The main point to consider are:
+      * This weak form can be used for solid in 3D or using a 2D plane
+        assumption (plane strain or plane stress).
+      * Include initial stress for non linear problems or if defined in
+        the associated assembly.
+      * This weak form accepts geometrical non linearities if simcoon is
+        installed. (nlgeom should be in {True, 'UL', 'TL'}. In this case
+        the initial displacement is also considered and several different
+        corotational formulation may be used by setting the corate attribute.
+      * For nearly incompressible material, a method to avoid the volumetric
+        locking should be selected with the incompressibility attribute.
+      * The consistent geometric stiffness is enabled automatically for
+        finite-strain tangent conversion. Set ``geometric_stiffness``
+        explicitly to override that default.
+```
+
+Signature (`concepts/stress-equilibrium-nlgeom.md:12-15`):
+
+```
+fd.weakform.StressEquilibrium(
+    constitutivelaw, incompressibility=None, convert_tangent=True,
+    name="", nlgeom=None, space=None)
+```
+
+## What does the `nlgeom` parameter do?
+
+Accepted values and meaning (`Code_source_fedoo/fedoo/weakform/stress_equilibrium.py:44-53`):
+
+```
+    nlgeom: bool, 'UL' or 'TL', optional
+        If True, the geometrical non linearities are activate based on the
+        updated lagrangian method. This parameters is used only in the
+        context of NonLinearProblems such as
+        :mod:`fedoo.problem.NonLinearStatic` or
+        :mod:`fedoo.problem.NonLinearNewmark`.
+        If nlgeom == 'UL' the updated lagrangian method is used (same as True).
+        If nlgeom == 'TL' the total lagrangian method is used.
+        If not defined, the problem.nlgeom parameter is used instead.
+```
+
+Behaviour summary (`concepts/stress-equilibrium-nlgeom.md:17-36`):
+
+> - `nlgeom=None` (default) — small-displacement / linear kinematics.
+> - `nlgeom=True` — activate geometrical nonlinearities using the **updated Lagrangian** (UL) method. Equivalent to `nlgeom="UL"`.
+> - `nlgeom="UL"` — updated Lagrangian (same as `True`).
+> - `nlgeom="TL"` — total Lagrangian.
+>
+> The expected values are exactly `{True, 'UL', 'TL'}`.
+>
+> - `nlgeom` is only meaningful inside a nonlinear problem (`fd.problem.NonLinear`, `fd.problem.NonLinearNewmark`); it has no effect on a linear problem.
+> - The finite-strain formulation **requires the external simcoon library** to be installed.
+> - When `nlgeom` is active the initial displacement is also considered and several corotational formulations may be selected through the `corate` attribute. Note `corate` is a **weakform attribute** (`StressEquilibrium.corate`), not a constitutive-law attribute: setting `corate` on the material object is a **no-op** in 1.0.1.
+> - The consistent geometric stiffness is enabled automatically for finite-strain tangent conversion; set `geometric_stiffness` explicitly to override.
+
+Relationship to the problem's `nlgeom` (`concepts/nonlinear-problem.md:24-33`):
+
+```
+fd.problem.NonLinear(assembly, nlgeom=False, name="MainProblem")
+```
+- `nlgeom`: `False` by default — this is the **fallback** value: a weak form
+  whose own `nlgeom` is `None` takes its setting from `problem.nlgeom`
+  (see [StressEquilibrium nlgeom](/concepts/stress-equilibrium-nlgeom.md)).
+  A weak form that sets `nlgeom` explicitly keeps that value.
+
+So: set `nlgeom` on the weak form for an explicit choice, or leave it `None` and set `problem.nlgeom` to apply it to all weak forms that did not specify one.
+
+## Related context
+
+`nlgeom` pairs with the `incompressibility` argument on the same weak form (`concepts/stress-equilibrium-nlgeom.md:64`):
+
+> - [Incompressibility methods](/concepts/incompressibility-methods.md) - the sibling `incompressibility` argument.
+
+Verified example (`concepts/nonlinear-problem.md:56-84`):
+
+```python
+wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom=True)
+
+assemb = fd.Assembly.create(wf, "Domain", name="Assembling")
+pb = fd.problem.NonLinear("Assembling")         # nlgeom default False: wf wins
+...
+pb.nlsolve(dt=0.05, tmax=1, update_dt=True, tol_nr=0.05, interval_output=0.05)
+```

@@ -1,0 +1,81 @@
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_fedoo\okf (index.md 2026-10-15, log.md 2026-10-16)
+
+## Exact function call to build a rectangular mesh in fedoo
+
+Use `fd.mesh.rectangle_mesh(...)`. The exact signature (fedoo 1.0.1) is:
+
+```python
+import fedoo as fd
+
+mesh = fd.mesh.rectangle_mesh(nx=41, ny=21, x_min=0, x_max=L,
+                              y_min=0, y_max=h,
+                              elm_type="quad4", name="Domain")
+```
+(concepts/nonlinear-problem.md:88-90)
+
+The full signature with defaults, verbatim from the bundle:
+
+```
+- `rectangle_mesh` full signature (1.0.1, `fedoo/mesh/simple.py`):
+  `rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1,
+  elm_type="quad4", ndim=None, name="")`; `nx`/`ny` are node counts,
+  `elm_type` in `tri3`/`tri6`/`quad4`/`quad8`/`quad9`.
+```
+(concepts/nonlinear-problem.md:117-119)
+
+## The minimum call (all defaults)
+
+The simplest possible invocation just is:
+
+```python
+mesh = fd.mesh.rectangle_mesh()          # 121 nodes, 100 quad4 elements
+```
+(concepts/user-weakform.md:54)
+
+Confirmed in the evidence note: "Verified by running … on fedoo 1.0.1: `rectangle_mesh()` = 121 nodes / 100 elements" (concepts/user-weakform.md:68).
+
+## Semantics and important details
+
+The bundle's generator table documents `rectangle_mesh` in full:
+
+```
+| `rectangle_mesh` | 2D rectangle — signature (1.0.1): `rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1, elm_type="quad4", ndim=None, name="")`; `nx`/`ny` are **node counts**; `elm_type` in `tri3`/`tri6`/`quad4`/`quad8`/`quad9` (verified 2026-10-14); it **pre-creates the node sets `bottom`, `top`, `left`, `right`** (base row/column plus mid-side nodes for `quad8`; source `mesh/simple.py:162-199`), so `pb.bc.add("Dirichlet", "left", ...)` works directly; the quad element count is `(nx-1)×(ny-1)` — defaults 11×11 nodes → 121 nodes / 100 `quad4` (verified 2026-10-15) |
+```
+(documentation/mesh.md:44)
+
+Key facts to keep in mind:
+
+- **`nx` / `ny` are node counts, not element counts.** A 41×21 grid gives 40×20 = 800 `quad4` elements.
+- **Element count is `(nx-1)×(ny-1)`** for quads.
+- **Pre-created node sets** `bottom`, `top`, `left`, `right` are included, so you can immediately do `pb.bc.add("Dirichlet", "left", ...)`.
+- **`elm_type`** options: `tri3`, `tri6`, `quad4`, `quad8`, `quad9`. Default is `"quad4"`.
+- **`x_min`, `x_max`, `y_min`, `y_max`** bound the rectangle in the plane.
+- **`ndim`** (default `None`) and **`name`** (default `""`) are optional extras.
+
+## A verified positional-args example
+
+Another worked call from the bundle (tube compression, axisymmetric 2D):
+
+```
+rectangle_mesh(5, 240, 23, 25, 0, 180) → 1200 nodes / 956 `quad4` / 3824 Gauss points
+```
+(documentation/mesh.md:127-129)
+
+So the positional-argument order is `nx, ny, x_min, x_max, y_min, y_max`.
+
+## Quick-start summary
+
+For a simple unit-square quad mesh you can literally write:
+
+```python
+import fedoo as fd
+mesh = fd.mesh.rectangle_mesh()  # 121 nodes, 100 quad4, sets: bottom/top/left/right
+```
+
+For a custom plate of length L × height h with a 41×21 node grid:
+
+```python
+mesh = fd.mesh.rectangle_mesh(nx=41, ny=21, x_min=0, x_max=L,
+                              y_min=0, y_max=h, elm_type="quad4",
+                              name="Domain")
+```

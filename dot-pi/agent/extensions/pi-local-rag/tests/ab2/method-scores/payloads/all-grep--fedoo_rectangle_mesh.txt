@@ -1,0 +1,112 @@
+# Building a rectangular mesh in fedoo
+
+## 1. The exact function call
+
+**`fd.mesh.rectangle_mesh(...)`** — imported as `import fedoo as fd`.
+
+Canonical signature (verified in source and docs — fedoo 1.0.1, identical in 1.0.0):
+
+```python
+rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1,
+               elm_type="quad4", ndim=None, name="")
+```
+
+Sources:
+- Implementation: `Code_source_fedoo/fedoo/mesh/simple.py:24-70` (`def rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1, elm_type="quad4", ndim=None, name="")`, docstring `Create a rectangular Mesh` at :36-37)
+- API page: `Main_documentation_fedoo/generated/fedoo.mesh.rectangle_mesh.html` (Sphinx sig block `rectangle_mesh(nx=11, ny=11, x_min=0, ..., elm_type='quad4', ndim=None, name='')`)
+- Export: `Code_source_fedoo/fedoo/mesh/__init__.py:79` (`from .simple import (stack, rectangle_mesh, ...)`) and autosummary list at `Code_source_fedoo/fedoo/mesh/__init__.py:54`; listed first under "Mesh Creation Functions" in `Main_documentation_fedoo/mesh.html:199-204`
+- Consolidated row: `okf/documentation/mesh.md:44` — "signature (1.0.1): `rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1, elm_type="quad4", ndim=None, name="")`; `nx`/`ny` are **node counts** … (verified 2026-10-14)"
+
+Minimal call:
+
+```python
+import fedoo as fd
+mesh = fd.mesh.rectangle_mesh()          # unit square, 11x11 nodes, quad4
+```
+
+Concrete example used all over the docs/examples:
+
+```python
+mesh = fd.mesh.rectangle_mesh(
+    nx=11, ny=21, x_min=0, x_max=1, y_min=0, y_max=1,
+    elm_type="quad4", name="Domain",
+)
+```
+(`Code_source_fedoo/docs/boundary_conditions.rst:427-430`, mirrored in `Documentation_technique/boundary_conditions.rst:427-430`, and `Exemples_fedoo/contact/disk_rectangle_contact.py:27-29`)
+
+## 2. Parameters (verbatim from the docstring, `Code_source_fedoo/fedoo/mesh/simple.py:38-64`)
+
+- **`nx, ny : int`** — "Numbers of nodes in the x and y axes (default = 11)." **Node counts, not element counts** (`okf/documentation/mesh.md:44`).
+- **`x_min, x_max, y_min, y_max : int,float`** — "The boundary of the square (default : 0, 1, 0, 1)."
+- **`elm_type : {'tri3', 'quad4', 'quad8', 'quad9'}`** — "The type of the element generated (default='quad4')":
+  - `'tri3'` — 3 node linear triangular mesh
+  - `'tri6'` — 6 node linear triangular mesh (in list, though prose enum omits it)
+  - `'quad4'` — 4 node quadrangular mesh
+  - `'quad8'` — 8 node quadrangular mesh (à tester)
+  - `'quad9'` — 9 node quadrangular mesh
+- **`ndim`** — mesh dimension passed to `Mesh`; use `ndim=3` for a planar surface embedded in 3D (e.g. shells) — `Exemples_fedoo/01-simple/modal_analysis.py:36-45` (`ndim=3` for the plate model). Default `None` → 2D.
+- **`name : str`** — name of the mesh (register it in the global mesh registry: `thermal_condution_2D.py:22-25` builds with `name=meshname` then retrieves `mesh = fd.Mesh[meshname]`).
+- **Returns**: a `Mesh` — "The generated geometry in Mesh format." (`generated/fedoo.mesh.rectangle_mesh.html`)
+
+## 3. Behavior details worth knowing
+
+- **Node/element counts** (`simple.py:72-76`): for `quad9`/`tri6` the node counts are forced odd (`nx = int(nx // 2 * 2 + 1)`). Quad element count = **(nx−1)×(ny−1)** — verified: defaults 11×11 → 121 nodes / 100 `quad4` (`okf/documentation/mesh.md:44`); `rectangle_mesh(5, 240, 23, 25, 0, 180)` → 1200 nodes / 956 `quad4` / 3824 Gauss points (`okf/documentation/mesh.md:127-128`, `okf/log.md:856`); `nx=51, ny=51, elm_type="tri3"` → 2601 nodes (`okf/examples/adaptive.md:47-48`); `nx=15, ny=15, quad4, ndim=3` → 225 nodes / 196 elements (`okf/log.md:1056`).
+- **Pre-created node sets** (`simple.py:160-198`): the returned mesh already carries `bottom`, `top`, `left`, `right` node sets (for `quad8` also mid-side nodes are included per `simple.py:168-198`), so BCs work directly:
+  ```python
+  pb.bc.add("Dirichlet", "left", "U", 0)
+  pb.bc.add("Dirichlet", "right", "U", 1)
+  ```
+  (`Code_source_fedoo/docs/user_problems.rst:46-52`, where the doc literally starts with `mesh = fd.mesh.rectangle_mesh()`); confirmed at `okf/documentation/mesh.md:44` and `okf/documentation/mesh.md:131-133`. A bare 2D rectangle has **only** `bottom/top/left/right` — no `boundary` set (`okf/examples/disk-rectangle-comparison.md:46-48`).
+- **Positional form also works**: `fd.mesh.rectangle_mesh(5, 240, 23, 25, 0, 180)` = nx=5, ny=240, x∈[23,25], y∈[0,180] (`Exemples_fedoo/03-advanced/tube_compression.py:20`).
+- Registration: with `name="Domain"`, other objects can pull it back via `fd.Mesh["Domain"]` (`Exemples_fedoo/thermal/thermal_condution_2D.py:22-25`).
+
+## 4. Worked example calls from the corpus
+
+```python
+# default unit square, quad4
+mesh = fd.mesh.rectangle_mesh()                                   # Exemples_fedoo/01-simple/poison_eq.py:30
+
+# explicit rect + named domain (contact example)
+mesh_rect = fd.mesh.rectangle_mesh(
+    nx=11, ny=21, x_min=0, x_max=L, y_min=0, y_max=h,
+    elm_type="quad4", name="Domain",
+)                                                                  # Exemples_fedoo/contact/disk_rectangle_contact.py:27-29
+
+# triangles instead of quads
+mesh = fd.mesh.rectangle_mesh(nx=51, ny=51, elm_type="tri3")       # Exemples_fedoo/adaptive/hessian_recovery.py:20
+
+# rectangular plate embedded in 3D (shell)
+mesh = fd.mesh.rectangle_mesh(
+    nx=15, ny=15, x_min=0.0, x_max=length, y_min=0.0, y_max=length,
+    elm_type="quad4", ndim=3,
+)                                                                  # Exemples_fedoo/01-simple/modal_analysis.py:36-45
+
+# quad8 (second order)
+mesh = fd.mesh.rectangle_mesh(10, 10, elm_type="quad8", name="Domain2")   # Exemples_fedoo/homogenization/periodic_homogenization.py:24
+
+# second-order beam with quad8
+mesh = fd.mesh.rectangle_mesh(nx=25, ny=9, x_min=0, x_max=4, y_min=0,
+                              y_max=1, elm_type="quad8", name="beam_"+name)  # Exemples_fedoo/poromechanics/taylor_hood_lbb.py:35-43
+
+# axisymmetric (r=X, z=Y) section
+mesh = fd.mesh.rectangle_mesh(nx=21, ny=11, x_min=A, x_max=B, y_min=0.0, y_max=H)  # Exemples_fedoo/models/axisymmetric/thick_cylinder_inflation_axi.py:32
+```
+
+Full-workflow snippet combining the exact call with BCs on the pre-created sets:
+
+```python
+import fedoo as fd
+fd.ModelingSpace("2D")
+mesh = fd.mesh.rectangle_mesh(nx=11, ny=21, x_min=0, x_max=1,
+                              y_min=0, y_max=1, elm_type="quad4", name="Domain")
+mesh.element_sets["rect"] = np.arange(0, mesh.n_elements)   # Exemples_fedoo/contact/disk_rectangle_contact.py:27-30
+...
+pb.bc.add("Dirichlet", "left", "U", 0)                      # uses mesh node set "left"
+```
+
+## 5. Alternatives / caveats
+
+- **`structured_mesh_2D(data, edge1, edge2, edge3, edge4, elm_type="quad4", method=0, ndim=None, name="")`** — generic structured 2D mesh from 4 boundary edges, for non-rectangular patches. Corpus decision: "`rectangle_mesh` is the preferred structured/mapped quad generator for a rectangle; `structured_mesh_2D` is the lower-level fallback for non-rectangular patches" (`okf/log.md:8`); signature at `Code_source_fedoo/fedoo/mesh/structured_mesh.py:7-9`.
+- **3D box (a "rectangular" volume)** is `fd.mesh.box_mesh(nx, ny, nz, x_min, x_max, y_min, y_max, z_min, z_max, elm_type='hex8', name='')` — `Code_source_fedoo/fedoo/mesh/simple.py:416+`, quick-start example `Code_source_fedoo/docs/quick_start.rst:48` (`fd.mesh.box_mesh(nx=31, ny=21, nz=21, ..., elm_type='hex8')`).
+- The structured generators are grouped under **"Mesh Creation Functions"** in the guide: `Main_documentation_fedoo/mesh.html:199-204` (section anchor `build-simple-mesh`), API list `okf/documentation/index.md:51`.
+- `rectangle_mesh` accepts element types `tri3/tri6/quad4/quad8/quad9` (doc prose enum in the HTML omits `tri6` but the source branches handle it: `simple.py:96, 146-156`); for `quad8` the docstring marks it "(à tester)".

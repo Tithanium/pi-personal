@@ -1,0 +1,7 @@
+The Fedoo question is about a **Python FE library** — that is a separate application domain from Pi's core harness docs. Pi itself doesn't document Fedoo; this corpus is dedicated to the Pi coding agent.
+
+**Answer: UNRELATED**
+
+This corpus (the Pi README and docs) contains no information about Fedoo, Python FE libraries, the `StressEquilibrium` weak form, geometric nonlinearity, near-incompressibility, or any mesh builders. The only materials present are Pi's own README.md, theme docs, TUI docs, and examples.
+
+If you need the Fedoo answer, that question belongs to a different knowledge base — please point me at a corpus that actually covers Fedoo (e.g., the Fedoo documentation or source), and I will ground the response in that material instead.

@@ -1,0 +1,127 @@
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\okf (index.md 2026-10-17, log.md 2026-10-17)
+
+# Setting up a nonlinear large-deflection static analysis in APDL — setup and robust-convergence controls
+
+## 1. Core setup: ANTYPE,STATIC + NLGEOM,ON (the essential switch)
+
+The analysis type and the large-displacement switch are the foundation:
+
+- `ANTYPE,STATIC` (alias `ANTYPE,0`) selects the static analysis. Verified in example sources, e.g. `Exemples_ANSYS/td-2/seal_assembly.dat:16` — "antype,static			! select static analysis" and `Exemples_ANSYS/td-64/cylinderflat.dat:157` — "antype,0                   ! static analysis".
+- `NLGEOM,ON` (alias `NLGEOM,1`) enables large-deflection/large-strain (nonlinear geometry): element stiffness is recomputed from the deformed configuration and includes geometric (stress) stiffness — exactly what a thin plate in large bending or a slender bar needs. Per the topic file: "`NLGEOM,ON` (alias `NLGEOM,1`) is the APDL switch that enables large-deflection/large-strain (nonlinear geometry) behavior: element stiffness is recomputed from the deformed configuration and includes geometric stiffness effects (SSAT/KG)" (`okf/topics/large-displacement-nlgeom.md:13`).
+- Verified source usage: `Exemples_ANSYS/td-2/seal_assembly.dat:18` — "nlgeom,on                     ! large displacement effects considered"; `Exemples_ANSYS/td-64/cylinderflat.dat:158` — "nlgeom,on                  ! Turn on Large Deformation Effects"; `Exemples_ANSYS/td-68/extrusion.dat:156` — "NLGEOM,1".
+- Important constraint: `NLGEOM` cannot be changed after the first load step. Structural Analysis Guide: "You cannot change this setting after the first load step (that is, after issuing the first SOLVE command)" (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:13856).
+- When large-strain effects matter, material data must be true stress / true (logarithmic) strain: "If your analysis includes large-strain effects, your stress-strain data must be expressed in terms of true stress and true (or logarithmic) strain" (Structural_Analysis_Guide:13833).
+- Buckling/margin note: "To account for buckling, bifurcation behavior, the program includes stress stiffness in all geometrically nonlinear analyses (NLGEOM,ON)" (Structural_Analysis_Guide:14008). For elements that support the consistent tangent stiffness matrix, "activate the consistent tangent stiffness matrix (KEYOPT(2) = 1 and NLGEOM,ON) to enhance the convergence behavior of your nonlinear buckling analyses and improve the accuracy" (Structural_Analysis_Guide:12466).
+- A large-deflection static is exactly what a nonlinear buckling analysis is: "A nonlinear buckling analysis is a static analysis with large deflection active (NLGEOM,ON), extended to a point where the structure reaches its limit load" (Structural_Analysis_Guide:12394).
+
+## 2. Newton-Raphson option (NROPT)
+
+Options and defaults (Structural_Analysis_Guide.txt:14014–14045):
+
+- Default behavior: "Automatic solution control uses the FULL Newton-Raphson option (NROPT) with adaptive descent off if there is a nonlinearity present" (14014). The command default is `NROPT,AUTO`: "The default behavior (NROPT,AUTO) enables the program to decide based on the kinds of nonlinearities present in your model" (14022).
+- `NROPT,FULL`: "the stiffness matrix is updated at every equilibrium iteration" (14025). Optional adaptive descent: "If adaptive descent is on (optional), the program uses the tangent stiffness matrix only as long as the iterations remain stable… Activating adaptive descent (NROPT,FULL,,ON) usually enhances the program's ability to obtain converged solutions for complicated nonlinear problems" (14028–14035).
+- `NROPT,MODI` (tangent updated each substep) and `NROPT,INIT` (initial stiffness): both "not applicable to large-deformation analyses" (14038, 14043). So for a thin plate/slender bar with NLGEOM,ON, FULL is the NR option to use.
+- `NROPT,UNSYM`: "full Newton-Raphson procedure… In addition, it generates and uses unsymmetric matrices" — useful for pressure load stiffness, user materials, frictional contact (14046–14054). Confirmed in practice for large-deformation models: `Exemples_ANSYS/td-64/cylinderflat.dat:161` — "nropt,unsym                ! Use full Newton-Raphson with unsymmetric matrices"; `Exemples_ANSYS/td-68/extrusion.dat:165` — "NROPT,UNSYM"; and the stent (large-deformation) tutorial uses `nropt,full` (`Exemples_ANSYS/td-25/stent.dat:167`).
+- The bundle's NLGEOM topic confirms the pattern: "Large-deformation context confirmed alongside NLGEOM: … contact with NROPT,UNSYM or full NR" (`okf/topics/large-displacement-nlgeom.md:37`).
+
+## 3. Automatic time stepping (AUTOTS, NSUBST, DELTIM, KBC)
+
+- `AUTOTS,ON` "activates automatic time stepping… the program calculates an optimum time step at the end of each substep" (ANSYS_Mechanical_APDL_Basic_Analysis_Guide.txt:3421–3424). It is on by default: "Automatic solution control enables automatic time-stepping (AUTOTS,ON)" (Structural_Analysis_Guide:13892); "time stepping (AUTOTS,ON, which is the default). Automatic time stepping helps to achieve conver[gence]" (ANSYS_Mechanical_APDL_Advanced_Analysis_Guide.txt:2053).
+- How it adapts: "At the end of a time step, the size of the next time step is predicted based on these factors: Number of equilibrium iterations used in the last time step… Size of the plastic strain increment. Size of the creep strain increment" (Structural_Analysis_Guide:13893–13903).
+- Substeps/step size: "A nonlinear analysis requires multiple substeps (or time steps; the two terms are equivalent) within each load step so that the program can apply the specified loads gradually… NSUBST defines the number of substeps to be taken within a load step, whereas DELTIM defines the time-step size explicitly. If automatic time-stepping is off (AUTOTS), then the starting substep size is used throughout the load step" (Structural_Analysis_Guide:13870–13876).
+- Ramp vs step loads: "KBC,0 indicates ramped loads, and KBC,1 indicates stepped loads" (Basic_Analysis_Guide:3438); in the nonlinear transient example: "!  KBC=0 by default (ramped loading)" (Structural_Analysis_Guide:14564).
+- If you hit non-convergence with AUTOTS,ON and ramped loading, "the program bisects the load step increment and attempts a new solution at a smaller load" (Structural_Analysis_Guide:12425). The bisection-on-NEQIT-exhaustion rule: "If the convergence criteria have not been satisfied within this number of equilibrium iterations, and if auto time-stepping is on (AUTOTS), the program attempts to bisect" (13957–13959).
+- Worked examples of the trio:
+  - `Exemples_ANSYS/td-64/cylinderflat.dat:182–184` — "autots,on                   ! User turned on automatic time stepping" / "deltim,0.1,0.01,0.2,OFF" / "time,1." then `solve`.
+  - `Exemples_ANSYS/td-68/extrusion.dat:157–159` — "TIME,1" / "NSUBST,100,10000,100" then `SOLVE`.
+  - `Exemples_ANSYS/td-2/seal_assembly.dat:34–35` — "time,1.0                     ! set the time for first load step" / "nsubst,50,2000,50            ! initial, maximum, and minimum number of substeps".
+- For near-limit-load behavior (a slender bar approaching Euler load under force loading): "Turn on bisection and automatic time stepping (AUTOTS,ON) to help avoid this problem" (Structural_Analysis_Guide:12422), and with ramped loading "the program automatically seeks out the buckling load" via repeated bisection (12425).
+
+## 4. Line search (LNSRCH)
+
+- What it does: "This convergence-enhancement tool multiplies the calculated displacement increment by a program-calculated scale factor (having a value between 0 and 1), whenever a stiffening response is detected" (Structural_Analysis_Guide:13987–13988).
+- Default/auto behavior: "Automatic solution control toggles line search on and off as needed. For most contact problems, LNSRCH is toggled on. For most non-contact problems, LNSRCH is toggled off" (13979–13980).
+- Cost and when to turn it on: "Line search (LNSRCH) can be useful for enhancing convergence, but it can be expensive (especially with plasticity). You might consider setting line search on in the following cases: • When your structure is force-loaded (as opposed to displacement-controlled). • If you are analyzing a 'flimsy' structure which exhibits increasing stiffness (such as a fishing pole). • If you notice (from the program output messages) oscillatory convergence patterns" (15219–15224).
+- Mutually exclusive with adaptive descent: "Because the line search algorithm is intended to be an alternative to the adaptive descent option (NROPT), adaptive descent is not automatically activated if the line search option is on. We do not recommend activating both line search and adaptive descent simultaneously" (13988–13990). (So pick either LNSRCH,ON or NROPT,FULL,,ON, not both.)
+- Imposed-displacement caveat: with an imposed displacement, "a run cannot converge until at least one of the iterations has a line search value of 1" (13991–13994) — a reason to prefer force loading or to keep LNSRCH off for displacement-controlled steps.
+- Arc-length exclusion: "When the arc-length method is active, do not use line search (LNSRCH), the predictor (PRED), adaptive descent (NROPT,,,ON), automatic time-stepping (AUTOTS, DELTIM), or time-integration effects (TIMINT). Likewise, do not try to base convergence on displacement (CNVTOL,U); instead, use the force criteria (CNVTOL,F)" (14877–14880).
+- Real usage: `Exemples_ANSYS/td-68/extrusion.dat:164` — "LNSRCH,ON". Also flagged as a helpful tool for large-deflection diagrams: "convergence… are sometimes helped by use of line search (LNSRCH,ON)" (ANSYS_Mechanical_APDL_Element_Reference.txt:12156).
+
+## 5. Convergence criteria (CNVTOL) and iteration limits (NEQIT)
+
+- Default check: "The program continues to perform equilibrium iterations until the convergence criteria (CNVTOL) are satisfied (or until the maximum number of equilibrium iterations is reached (NEQIT))" (Structural_Analysis_Guide:13940–13942).
+- Defaults in detail: "The automatic solution convergence check uses the L2-norm of force (and moment) with a tolerance (TOLER) equal to 0.5%… In most cases, an infinite norm check on displacement with TOLER equal to 5% is also used… By default, the program checks for force (and, when rotational degrees of freedom are active, moment) convergence by comparing the square root sum of the squares (SRSS) of the force imbalances against the product of VALUE*TOLER. The default value of VALUE is the SRSS of the applied loads or MINREF (which defaults to 0.01), whichever is greater" (13944–13951).
+- Guidance: "You should almost always use force convergence checking. You can also add displacement (and, when applicable, rotation) convergence checking" (13953–13955); "changes to the default criteria are rarely needed" (13943).
+- Norm choices (infinite, L1, L2): "Normally, if an analysis converges in one norm, it will converge in the other norms. The default norm check is recommended" (13949, 13957).
+- NEQIT: "Automatic solution control sets the value of NEQIT to between 15 and 26 iterations… This option limits the maximum number of equilibrium iterations to be performed at each substep" (13953–13957).
+- CNVTOL usage examples from the tutorial library: `Exemples_ANSYS/td-32/acl_rotation.dat:158` — "CNVTOL,F,1E-02"; `td-52` pairs "cnvtol,u,,1e-8 / cnvtol,f,,1e-8" (tight pass) with "cnvtol,u,,5e-3 / cnvtol,f,,1e-3" (loose pass); `td-24/tire_hsfld242.dat:357–360` — `cnvtol,f`, `cnvtol,dvol`, `cnvtol,u`, `cnvtol,hdsp` (automatic-stop-criteria topic file, `okf/topics/automatic-stop-criteria.md:16–24`).
+- Displacement-control alternative (documented workaround for force-loaded divergent structures): "In some cases, you can use imposed displacements instead of applied forces. This approach can be used to start a static analysis closer to the equilibrium position, or to control displacements through periods of unstable response (for example, snap-through or postbuckling)" (Structural_Analysis_Guide:15228–15230).
+
+## 6. Nonconvergence behavior (NCNV), cut-back control (CUTCONTROL), stabilization, arc-length
+
+- NCNV: "`NCNV` decides the fate of a non-converged or diverging solution — e.g. `NCNV,2` keeps the program running while terminating only the analysis — which is also how a collapse load limit is detected (td-49)" (`okf/topics/automatic-stop-criteria.md:14`). The guide ties it to the bisection path: after bisection fails, "the analysis either terminates or moves on to the next load step (according to NCNV command settings)" (Structural_Analysis_Guide:13958–13959). Real usage: `Exemples_ANSYS/td-2/seal_assembly.dat:15` — "ncnv,2" (and later `ncnv,1` at line 43); `td-21/buckling.dat:159` — "ncnv,2" with comment "do not terminate program execution if the solution diverges".
+- CUTCONTROL (cut-back limits that force time-step cuts): "CUTCONTROL imposes cut-back limits (PLS plastic strain, DPL plastic displacement, DSP displacement) that force automatic time-step cuts" (automatic-stop-criteria.md:14). Details: "For finer control over bisections and cutback in time-step size, use (CUTCONTROL, Lab, Value, Option). By default, for Lab = PLSLIMIT (maximum plastic strain increment limit), Value is set to 15 percent" (Structural_Analysis_Guide:13995–13998). Real usage: `td-68/extrusion.dat:160–161` — "CUTCONTROL,PLSLIMIT,1" + "CUTCONTROL,NOITERPREDICT,1"; `td-64/cylinderflat.dat:197` — "cutcontrol,dsplimit,0.1"; `td-42/wirecrimp.dat:122` — "cutcontrol,plslimit,.9".
+- STABILIZE (for unstable regions like snap-through / post-buckling): "A tool for dealing with local instabilities as well as global instability. You can use it together with nearly any other nonlinear solution technique, such as line search and automatic time-stepping (although not with the arc-length method)" (14612–14617). Input is the single STABILIZE command with energy-dissipation or damping-factor control (14627); a worked usage: `td-21/buckling.dat:171` — "stabilize,constant,energy,0.00012" (automatic-stop-criteria.md:17).
+- ARCLEN: "The arc-length method (ARCLEN and ARCTRM) is another way to solve unstable problems. This method is restricted to static analyses with proportional (ramped) loads only" (14866–14868). Note on the bundle: "Arc-length command `ARCLEN` was NOT found in any `.dat`/`.inp` tutorial source; post-buckling in td-21 is instead handled with `ncnv,2` + `stabilize` — arc-length usage in this library is 'not verified'" (automatic-stop-criteria.md:29).
+
+## 7. Putting it together — a verified command recipe for a thin-plate / slender-bar large-deflection static
+
+Assembled from the guide (8.6–8.12) and the tutorial sources above; the exact command blocks as they appear in the library:
+
+From `td-64/cylinderflat.dat:156–206` (static, large deformation, robust controls):
+```
+/solu
+antype,0                   ! static analysis
+nlgeom,on                  ! Turn on Large Deformation Effects
+eqsl,sparse
+nropt,unsym                ! Use full Newton-Raphson with unsymmetric matrices
+...
+deltim,0.1,0.01,0.2,OFF    ! (see DELTIM, 3rd value = max step; min via 4th field pattern in source)
+time,1.
+autots,on                   ! User turned on automatic time stepping
+cutcontrol,dsplimit,0.1
+solve
+```
+From `td-68/extrusion.dat:154–167` (large-deflection hyperelastic-plastic, explicit convergence aids):
+```
+ANTYPE,0
+NLGEOM,1
+TIME,1
+NSUBST,100,10000,100
+CUTCONTROL,PLSLIMIT,1
+CUTCONTROL,NOITERPREDICT,1
+PRED,OFF
+LNSRCH,ON
+NROPT,UNSYM
+SOLVE
+```
+From `td-2/seal_assembly.dat:15–35` (NCNV behavior + NLGEOM + substep control):
+```
+/solu
+ncnv,2
+antype,static
+nlgeom,on
+...
+time,1.0
+nsubst,50,2000,50
+...
+solve
+ncnv,1
+```
+
+Robust-convergence checklist for the two geometries you name (thin plate, slender bar in bending), per the guide:
+
+1. `ANTYPE,STATIC` + `NLGEOM,ON` before the first `SOLVE` (cannot be changed later).
+2. Keep `NROPT` at AUTO/FULL (MODI and INIT are invalid for large deformation); add `NROPT,UNSYM` if pressure load stiffness or friction is involved (14014–14054).
+3. `AUTOTS,ON` (default) with `NSUBST`/`DELTIM` giving a reasonable starting, min, and max step; `KBC,0` (ramped) so the load is applied gradually — "You can sometimes improve the convergence behavior of conservative systems by applying the load gradually, so as to minimize the number of Newton-Raphson equilibrium iterations required" (Structural_Analysis_Guide:15071–15073).
+4. For a force-loaded slender bar (increasing stiffness, "flimsy" structure), turn `LNSRCH,ON`; do not combine with adaptive descent (15219–15224, 13988–13990).
+5. Keep the default force-based `CNVTOL` (L2-norm, 0.5%) and let the program pick `NEQIT` (15–26) (13940–13957); add `CNVTOL,U` only as a secondary check.
+6. Set `NCNV` deliberately (e.g. `NCNV,2` to stop only the analysis, not the program, when approaching a limit load).
+7. If the structure passes through instability (snap-through / post-buckling of the bar), use `STABILIZE` (can be combined with line search and AUTOTS) or the `ARCLEN` method (which then excludes LNSRCH/PRED/adaptive descent/AUTOTS and requires force-based `CNVTOL,F`) (14612–14617, 14866–14880).
+8. If mesh distortion becomes the failure mode under large bending, ESCHECK in the postprocessor identifies distorted elements, and nonlinear adaptivity can repair the mesh automatically (15116–15121, 15236–15238).
+
+## 8. Source notes / conflicts
+
+- No conflicts found between the topic files, the guide text, and the tutorial sources for the commands covered.
+- Flagged as not verified in the bundle (unverified, not contradicted): exact geometric-stiffness update semantics of NLGEOM ("the full formulation details… are 'not verified' since the manuals are binary PDFs" — okf/topics/large-displacement-nlgeom.md:14) and ARCLEN usage in the tutorial library (okf/topics/automatic-stop-criteria.md:29).
+- The guide text cited above comes from the bundle's text-converted manuals (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt, Basic/Advanced/Contact/Element/Nonlinear-Adaptivity guides), i.e. the same PDFs the topic files reference by title but without page verification; the line numbers cited are from those .txt conversions.

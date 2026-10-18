@@ -1,0 +1,230 @@
+I have comprehensive verbatim material from the dominant bundle (td-12 full transient, td-17 impact with HHT/initial velocity, td-7 nonlinear transient cam). The bundle is directly relevant to all four sub-asks. Compiling the payload now.
+
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\okf (index.md 2026-10-17, log.md 2026-10-17)
+
+## Analysis type command for nonlinear full transient dynamics
+
+Set the analysis type to transient (`ANTYPE,TRANS`), turn on large-displacement geometry (`NLGEOM,ON`) for large deflections, and select the full (direct-integration) method with the HHT Newmark algorithm via `TRNOPT`. These are the core switches for a structure under a fast time-varying load.
+
+From `Full_Transient_Analysis1.dat` (td-12, full transient of the BM3 piping model):
+```
+antype,trans               			! Transient analysis
+kbc,1                      			! Stepped BC's
+resc,,none                 			! Do not keep any restart files
+cntr,print,1               			! Print out contact info and also make no initial contact an error
+trnopt,full,,,,,hht        			! HHT time integration method
+```
+file: `Exemples_ANSYS/td-12/Full_Transient_Analysis1.dat:33-38`
+
+From `impact_elastic.dat` (td-17, bar vs. rigid wall impact — the closest analog to your "fast time-varying load with large deflections" case), where the large-deflection and full/HHT switches sit in the `/solu` block:
+```
+/solu
+antype,trans                        ! Perform a transient analysis
+nlgeom,on                           ! Turn on large deflection
+trnopt,full, , , , ,HHT             ! Full method with HHT algorithm
+```
+file: `Exemples_ANSYS/td-17/impact_elastic.dat:56-59`
+
+From `cam_shaft_assembly.dat` (td-7, nonlinear transient of a cam-shaft assembly, explicitly a full transient with large deformation):
+```
+antype,trans			! Full Transient Analysis
+trnopt,full
+kbc,1					! Stepped Loading
+time,1				
+nlgeom,on				! Turn on Large Deformation Effects
+autots,on				! Automatic time stepping is turned on.
+timint,on				! Turn on time integration effects
+```
+file: `Exemples_ANSYS/td-7/cam_shaft_assembly.dat:438-444`
+
+Note the `TRNOPT,full,,,,,HHT` argument form: the HHT alpha (damping of high-frequency oscillations) is selected as the 6th positional argument of `TRNOPT`. `NLGEOM,ON` (= `NLGEOM,1`) recomputes element stiffness from the deformed configuration including geometric stiffness, which is what the bundle flags as required "wherever rotations, slenderness effects, buckling margins or large strain matter."
+
+## Controlling time stepping
+
+Time stepping is controlled by `DELTIM` (explicit increments) or `AUTOTS,ON` + `NSUBST` (automatic substep management), with the total duration set by `TIME`. `KBC` governs whether loads step or ramp between substeps.
+
+Explicit time stepping from `Full_Transient_Analysis1.dat` (td-12):
+```
+tintp,0.0
+autots,on                   		! Turn on automatic time stepping
+deltim,0.005,0.0005,0.005,off   	! Define time steps (initial, min, max)
+time,14.99							! Define simulation end time	
+```
+file: `Exemples_ANSYS/td-12/Full_Transient_Analysis1.dat:39-42`
+
+Automatic substep control from `impact_elastic.dat` (td-17) — note the three-value `NSUBST` form (initial, max, min substeps):
+```
+time,0.28e-4                        ! End time
+nsub,100,10000,100                  ! Initial,max,min number of substeps
+```
+file: `Exemples_ANSYS/td-17/impact_elastic.dat:65-66`
+
+Substep control from `cam_shaft_assembly.dat` (td-7):
+```
+autots,on				! Automatic time stepping is turned on.
+timint,on				! Turn on time integration effects
+nsub,300,1000,100
+```
+file: `Exemples_ANSYS/td-7/cam_shaft_assembly.dat:443-445`
+
+The bundle's summary of the stepping model (topics/multi-step-loading.md): each `SOLVE` advances the solution to a `TIME` value; either a single transient solve ramps through a time-history via `ANTYPE,TRANS` with `AUTOTS,on`/`DELTIM`, or a sequence of `TIME`/`SOLVE` blocks stacks a historic load. `KBC,1` steps loads between substeps, `KBC,0` ramps them. `DELTIM` takes (initial, min, max) increments; `NSUBST` takes (initial, max, min) substep counts.
+
+## Transient integration / damping
+
+Transient integration is chosen via `TRNOPT` (full direct-integration + HHT/Newmark algorithm) with `TINTP` providing the Newmark/HHT damping parameter, and `ALPHAD`/`BETAD` providing Rayleigh damping.
+
+HHT + Newmark damping from `impact_elastic.dat` (td-17):
+```
+trnopt,full, , , , ,HHT             ! Full method with HHT algorithm
+tintp,0.1                           ! Damping value
+```
+file: `Exemples_ANSYS/td-17/impact_elastic.dat:58-60`
+
+The same HHT/damping pair in the plastic variant (`impact_plastic.dat`), which additionally enables a bilinear isotropic plastic law (`TB,PLAS,...,BISO`) and sets density — the nonlinear-material form of your "nonlinear" ask:
+```
+mp,dens,1,8930
+tb,plas,1,,,biso                    ! Bilinear isotropic definition
+...
+trnopt,full, , , , ,HHT             ! Full method with HHT algorithm
+tintp,0.1                           ! Damping value
+time,80e-6                          ! End time                
+nsub,100,10000,100                  ! Initial,max,min number of substeps
+outres,all,all                      ! Writes all solution data for all substeps
+```
+file: `Exemples_ANSYS/td-17/impact_plastic.dat:39,40,70-74`
+
+Rayleigh damping from `Full_Transient_Analysis1.dat` (td-12):
+```
+alphad,0.303921	         			! Alpha damping
+betad,0.000185		   				! Beta damping
+```
+file: `Exemples_ANSYS/td-12/Full_Transient_Analysis1.dat:52-53`
+
+## Initial conditions
+
+Initial velocity/displacement is applied with `IC` (here to all solid nodes, selecting them via element/node selection first). The bundle also notes density must be defined for a dynamic analysis (`MP,DENS`).
+
+From `impact_elastic.dat` (td-17):
+```
+cdread,db,impact_elastic,cdb
+
+! Initial conditions
+
+esel,s,type,,1
+nsle
+ic,all,uz,,-227                     ! Initial  velocity to all solid nodes
+nsel,all
+esel,all
+finish
+```
+file: `Exemples_ANSYS/td-17/impact_elastic.dat:52-59`
+
+The same initial-velocity condition in `impact_plastic.dat`:
+```
+cdread,db,impact_plastic,cdb
+...
+ic,all,uz,,-227                    ! Initial  velocity to all solid nodes          
+```
+file: `Exemples_ANSYS/td-17/impact_plastic.dat:52,59`
+
+## Results output
+
+Results output is set with `OUTRES` (what and how often to write), the results-file capacity with `/CONFIG,NRES`, and post-processed in `/POST26` using `NSOL`/`VGET`/`PRVAR`/`PLVAR` for time histories.
+
+Output control from `impact_elastic.dat` (td-17) — the complete `OUTRES` set, including the nodal-solution, velocity and acceleration writes you need for a transient:
+```
+outres,all,none
+outres,nsol,all                     ! Writes nodal solution data for all substeps       
+outres,v,all                        ! Writes velocities for all substeps 
+outres,a,all                        ! Writes accelerations for all substeps 
+solve
+```
+file: `Exemples_ANSYS/td-17/impact_elastic.dat:67-72`
+
+Capacity + output from `Full_Transient_Analysis1.dat` (td-12):
+```
+/config,nres,15000					! Allow sufficient number of sets on the results file
+...
+outres,all,none
+!outres,nsol,all
+!outres,rsol,all
+outres,all,all
+```
+file: `Exemples_ANSYS/td-12/Full_Transient_Analysis1.dat:8,44-48`
+
+From `cam_shaft_assembly.dat` (td-7) — `OUTRES` every 20 substeps:
+```
+outres,all,-20
+solve
+```
+file: `Exemples_ANSYS/td-7/cam_shaft_assembly.dat:446-448`
+
+Time-history post-processing from `impact_elastic.dat` (td-17) — displacement/velocity vs. time and energy histories:
+```
+/post26                             ! Enter time history post processing
+...
+numvar,20                           ! Extend the number of  variables to 20
+
+/out
+
+nsol,2,75,u,z,uztop                 !  Axial Displacement of top end
+nsol,3,75,vel,z,vztop               !  Axial velocity of top end
+
+prvar,2,3                           ! Print displacement and velocity versus time-top end
+...
+enersol,6,KENE                      ! Store KINETIC ENERGY
+enersol,7,SENE                      ! Store STRAIN ENERGY DENSITY
+add,8,6,7,,TOTALENE                 ! Store TOTAL ENERGY
+
+prvar,6,7,8                         ! Print energies versus time
+plvar,2,4                           ! Plot axial displacement
+plvar,3,5                           ! Plot axial velocity
+plvar,6,7,8                         ! Plot energies
+```
+file: `Exemples_ANSYS/td-17/impact_elastic.dat:75-107`
+
+The td-12 file also shows reading a time-history back out with `VGET` and computing absolute accelerations, plus reaction forces via `RFORCE`/`*GET,...,vari,...,extrem,vmax/vmin` and a `*CFOPEN`/`*VWRITE` sidecar — useful patterns if you need to export the transient results rather than just plot them.
+
+> Caveat on the bundle: the manual PDFs (Command Reference, Basic Analysis Guide, Structural Analysis Guide) are referenced by guide title only and are binary, not page-parsed — so the command *semantics* above are corroborated by the verified tutorial sources, not by quoted manual text. The bundle notes `LSWRITE`/`LSSOLVE` (load-step files) were not observed in any confirmed example.
+
+## Reference: tabular time-varying load input (the "fast time-varying load" mechanism)
+
+The actual fast load is supplied as a `*DIM`-TABLE keyed on `TIME` and referenced in the load command, rather than as a literal per-substep value — this is how you drive a rapid time-varying load through the transient solve.
+
+Acceleration-input table from `1D_time_history.dat` (td-12):
+```
+/com, Define the Acceleration Input Time History (X-Direction)
+/com ************************************************************************
+
+*dim,SupportAcel,table,1499,,,time
+*vfill,SupportAcel(1,0),ramp,0,0.01
+SupportAcel(1,1) =    0.025
+SupportAcel(2,1) =    0.063
+SupportAcel(3,1) =    0.127
+```
+file: `Exemples_ANSYS/td-12/1D_time_history.dat:3-9`
+
+That table is consumed in `Full_Transient_Analysis1.dat` as the applied load:
+```
+/input, 1D_time_history, dat		! Read acceleration input time-history data
+...
+acel,%SupportAcel%
+```
+file: `Exemples_ANSYS/td-12/Full_Transient_Analysis1.dat:24,56`
+
+A smaller tabular load (`*DIM,load,TABLE,...,TIME`) referenced in a `DJ` command from `cam_shaft_assembly.dat` (td-7):
+```
+*DIM,load,TABLE,2,1,1,TIME, 
+! Time values
+load(1,0,1) = 0.   
+load(2,0,1) = 1. 
+! Load values 
+load(1,1,1) = 0.   
+load(2,1,1) = 6.28318530717959 
+
+esel,s,type,,14 
+dj,all,rotz,%load% 		! Apply  rotational loading. 
+```
+file: `Exemples_ANSYS/td-7/cam_shaft_assembly.dat:398-407`
+
+In short, for your case: `ANTYPE,TRANS` + `NLGEOM,ON` + `TRNOPT,FULL,,,,,HHT` (with `TINTP` for the HHT/Newmark damping parameter and optional `ALPHAD`/`BETAD`), time controlled by `TIME` + `AUTOTS,ON`/`DELTIM` or `NSUBST`, `MP,DENS` defined, `IC` for initial velocity/displacement, `OUTRES` (incl. `nsol`/`v`/`a`) for output, and the fast load applied as a `*DIM,...,TABLE,...,TIME` referenced in the load command.

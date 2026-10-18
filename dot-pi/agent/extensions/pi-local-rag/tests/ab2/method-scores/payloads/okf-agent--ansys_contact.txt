@@ -1,0 +1,191 @@
+I have comprehensive verbatim evidence across all sub-asks. Composing the payload.
+
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\okf (index.md 2026-10-17, log.md 2026-10-17)
+
+## How do I set up surface-to-surface contact between two bodies?
+
+Contact in ANSYS Mechanical APDL is built from the **CONTA/TARGE element family**. You create a *target* element (TARGE169 in 2D, TARGE170 in 3D) on one body and a *contact* element (CONTA172 in 2D, CONTA174 in 3D surface-to-surface) on the other, then mesh the contact element onto the target surface with `ESURF`.
+
+The canonical 3D rigid–flexible surface-to-surface pair, straight from the rubber-boot example:
+
+```
+et,2,TARGE170     		!Target element
+et,3,CONTA174        	!contact element for rigid-flexible contact pair
+keyopt,3,9,2         	!include interference with ramped effects
+keyopt,3,4,0         	!gauss point contact detection algorithm
+keyopt,3,10,2
+```
+(`Exemples_ANSYS/td-26/bootseal_3d.dat:35–39`)
+
+The 2D axisymmetric counterpart (O-ring seal) pairs CONTA172 with TARGE169:
+
+```
+et,6,CONTA172
+keyopt,6,2,3                        ! Lagrange multiplier on contact normal and penalty on tangent
+keyopt,6,4,2                        ! Contact detection on nodal point -normal to tangent
+et,7,TARGE169
+```
+(`Exemples_ANSYS/td-3/oring.dat:25–28`)
+
+For a **rigid target with a pilot node** (the common way to drive a rigid body / rigid wall), the target is a one-node pilot element. The threaded-connection example shows the full TARGE169/CONTA172 meshing sequence — the contact element is defined on nodes, meshed onto the surface, and the target is meshed on the line:
+
+```
+et,etmax+1,169
+et,etmax+2,172
+keyopt,etmax+1,2,1
+keyopt,etmax+2,9,1
+keyopt,etmax+2,12,5
+nsel,s,loc,y,ymax
+cm,tn.cnt,node
+type,etmax+2
+real,etmax+2
+mat,etmax+2
+esln
+esurf
+lsel,s,loc,y,ymax
+lplot
+type,etmax+1
+lmesh,all
+```
+(`Exemples_ANSYS/td-56/threaded_connection.dat:7261–7276`)
+
+Pilot creation for a rigid target is done with `TSHAP,PILOT` and then `EN`/`E`/`KMESH` (topic-documented): "the pilot is created with `tshap,pilot` and then meshed either as a one-node target element (`en,...`/`e,...`) or from a keypoint (`kmesh`)"; `tshap,pilot` at `threaded_connection.dat:7284`, `bootseal_3d.dat:73`, and the rigid-wall impact pair `et,2,TARGET170` + `et,3,CONTA174` (`topics/pilot-node.md`; `Exemples_ANSYS/td-17/impact_rigid.dat`).
+
+**General contact** auto-generates the whole CONTA174/CONTA177 set instead of defining pairs by hand — useful for many bodies in one model (wire crimping):
+
+```
+gcgen,,20,1,             !Automatically generates the conta174 on exterior faces & conta177 on  feature edges
+```
+(`Exemples_ANSYS/td-42/wirecrimp.dat:55`)
+
+The contact element type is what you tune with `KEYOPT`; the CONTA element carries the options. Element coverage from the topic overview:
+
+> "the 2D elements CONTA171/CONTA172 pair with TARGE169, the 3D surface elements CONTA174 pair with TARGE170, and the specialised CONTA175 (point/node-to-surface) and CONTA177 (edge/beam-to-beam) elements also appear"
+> (`topics/contact-management.md`, Overview)
+
+## Which contact algorithm should I use (penalty, augmented Lagrangian, Lagrange multiplier) and what are the tradeoffs?
+
+The algorithm (normal/tangent formulation) is set with **`KEYOPT(2)`** on the contact element. The tutorials use all three, and the APDL comments in the sources state the semantics directly:
+
+- **Augmented Lagrangian — `KEYOPT(2)=0`** (the default/program-controlled choice in the threaded connection):
+```
+keyo,cid,2,0               ! augmented Lagrange
+keyo,cid,4,0               ! on Gauss point (from Program Controlled setting)
+keyo,cid,9,2               ! use real geometry with ramped effects
+keyo,cid,7,0               ! No Prediction
+```
+(`Exemples_ANSYS/td-56/threaded_connection.dat:6828–6831`)
+
+- **Lagrange multiplier on the normal + penalty on the tangent — `KEYOPT(2)=3`** (used for the O-ring seal pairs):
+```
+keyopt,6,2,3                        ! Lagrange multiplier on contact normal and penalty on tangent
+keyopt,6,4,2                        ! Contact detection on nodal point -normal to tangent
+```
+(`Exemples_ANSYS/td-3/oring.dat:26–27`)
+
+- **Default penalty / "standard contact"** is the implicit default when `KEYOPT(2)` is left unset (td-56 also sets `keyo,cid,12,0  ! standard contact` alongside). The general-contact auto-generated pairs in wirecrimp use the default:
+```
+keyopt,95,3,0
+keyopt,96,3,0
+```
+(`Exemples_ANSYS/td-42/wirecrimp.dat:68–69`)
+
+**Tradeoff caveat — this is important and is flagged by the sources themselves.** The bundle does **not** contain a parsed comparison of the three algorithms (penalty vs augmented Lagrangian vs Lagrange multiplier); the Contact Technology Guide that would document them is a binary PDF and was explicitly *not* page-parsed:
+
+> "Exact element coverage matrices and algorithm semantics are 'not verified' because the guides are binary PDFs, not page-parsed."
+> (`topics/contact-management.md`, Overview)
+
+> "ANSYS Mechanical APDL Contact Technology Guide — contact algorithms, elements and modeling recommendations (relevance by guide title; not page-verified)."
+> (`topics/contact-management.md`, Reference documentation)
+
+So the bundle confirms **which `KEYOPT(2)` value corresponds to which formulation and that all three are actually used in the examples**, but it does **not** provide the penalty/AugLag/Lagrange tradeoff analysis you would want for choosing. One cross-file hint on a stiffness/algorithm interaction: for the Lagrange/pilot rigid-wall case the real constant is set to a very large `FKN` with an explicit warning not to do so for `KEYOPT(2)=3`:
+```
+r,2                                 ! Real constant for the rigid body
+rmodif,2,3,-1e15                    ! Specify FKN=1e15 (do not use for keyopt(2)=3)
+```
+(`Exemples_ANSYS/td-17/impact_rigid.dat:55–56`)
+
+## How do I control the contact stiffness and friction?
+
+**Contact stiffness** is controlled via `KEYOPT(10)` (contact-stiffness update) and the real constant `FKN` (factor controlling contact normal stiffness):
+
+```
+keyo,cid,10,0              ! adjust contact stiffness each NR iteration (from Program Controlled setting)
+```
+(`Exemples_ANSYS/td-56/threaded_connection.dat:6825`)
+
+The topic confirms the meaning of this key option:
+
+> "contact-stiffness update KEYOPT(10) in td-56"
+> (`topics/contact-management.md`, Overview)
+
+`KEYOPT(10)` also appears in the 3D boot-seal pairs (`keyopt,3,10,2` / `keyopt,4,10,2`, `Exemples_ANSYS/td-26/bootseal_3d.dat:39,42`). The normal-stiffness magnitude is set through the `FKN` real constant:
+
+```
+rmod,cid,3,1.       ! FKN
+rmod,cid,5,0.       ! ICONT
+rmod,cid,6,1.       ! PINB
+rmod,cid,10,0.      ! CNOF
+rmod,cid,12,0.      ! FKT
+```
+(`Exemples_ANSYS/td-56/threaded_connection.dat:6832–6836`)
+
+and, for the rigid target, via `REAL,`/`RMODIF`:
+```
+r,2                                 ! Real constant for the rigid body
+rmodif,2,3,-1e15                    ! Specify FKN=1e15 (do not use for keyopt(2)=3)
+```
+(`Exemples_ANSYS/td-17/impact_rigid.dat:55–56`)
+
+**Friction** is set through the **`MP,MU,<matid>,<value>`** material property on the contact material (Coulomb coefficient), or frictionless with `MU = 0`:
+
+```
+mp,mu,cid,5.e-002   ! unitless
+```
+(`Exemples_ANSYS/td-56/threaded_connection.dat:6827`)
+
+```
+mp,mu,1,0.2
+```
+(`Exemples_ANSYS/td-26/bootseal_3d.dat:57`)
+
+```
+mp,mu,100,.1					  !	Define friction co-efficient for material Id 100
+```
+(`Exemples_ANSYS/td-42/wirecrimp.dat:79`)
+
+```
+mp,mu,2,0.0                         ! Frictionless contact pair
+```
+(`Exemples_ANSYS/td-17/impact_rigid.dat:67`, `Exemples_ANSYS/td-17/impact_elastic.dat:37`)
+
+Note that `MU` is attached to the **material ID** used by the contact element (see the `mat,etmax+2` assignment in the meshing block above), not a standalone `GFRIC` command — the bundle shows friction exclusively via `MP,MU` and does not document a `GFRIC` command. The related detection options that pair with stiffness/friction setup:
+
+- **Contact-detection algorithm `KEYOPT(4)`** — Gauss point vs nodal point vs surface projection:
+```
+keyopt,6,4,2                        ! Contact detection on nodal point -normal to tangent
+```
+(`Exemples_ANSYS/td-3/oring.dat:27`)
+```
+keyopt,3,4,0        		!gauss point contact detection algorithm
+...
+keyopt,4,4,3        		!Define surface projection based contact
+```
+(`Exemples_ANSYS/td-26/bootseal_3d.dat:38,41`)
+
+```
+keyo,cid,4,0               ! on Gauss point (from Program Controlled setting)
+```
+(`Exemples_ANSYS/td-56/threaded_connection.dat:6829`)
+
+- **Interference / penetration ramping `KEYOPT(9)`** (often paired with the friction/stiffness setup):
+```
+keyopt,3,9,2        		!include interference with ramped effects
+```
+(`Exemples_ANSYS/td-26/bootseal_3d.dat:37`)
+```
+keyo,cid,9,2               ! use real geometry with ramped effects
+```
+(`Exemples_ANSYS/td-56/threaded_connection.dat:6830`)
+
+**Summary of the verified control levers (all from the tutorial sources):** element pair = `ET` (CONTA17x + TARGE169/170); formulation = `KEYOPT(2)` (0 = augmented Lagrangian, 3 = Lagrange normal + penalty tangent); stiffness update = `KEYOPT(10)`; normal stiffness magnitude = `FKN` real constant; detection = `KEYOPT(4)` (0 Gauss / 2 nodal / 3 surface projection); penetration ramping = `KEYOPT(9)`; friction = `MP,MU,<matid>` (0 = frictionless). The algorithm **tradeoff comparison** (penalty vs AugLag vs Lagrange) is not present in this bundle — the Contact Technology Guide that covers it is an unparsed binary PDF, so that part of your question cannot be answered from the bundle's verified content.

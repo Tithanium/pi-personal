@@ -1,0 +1,24 @@
+{
+  "ragEnabled": true,
+  "ragTopK": 5,
+  "ragScoreThreshold": 0.1,
+  "ragAlpha": 0.4,
+  "extraExtensions": [
+    ".dat"
+  ],
+  "excludeExtensions": [],
+  "trackedPaths": [
+    "C:\\Users\\connessn\\Datas\\02_RECHERCHE\\00_Biblio\\Doc_tech_fedoo",
+    "C:\\Users\\connessn\\Datas\\02_RECHERCHE\\00_Biblio\\Doc_tech_ANSYS",
+    "C:\\Users\\connessn\\AppData\\Local\\Temp\\p3-f666229e\\p3-canary.md"
+  ],
+  "excludePatterns": [
+    "okf/*"
+  ],
+  "ragSubagentHookBlocking": true,
+  "ragSubagentHookTimeoutMs": 900000,
+  "ragSubprocess": "D",
+  "ragThinkingLevel": "off",
+  "ragModel": "alan/mimo-v26-flash-mopd",
+  "ragProfile": "okf-inline"
+}

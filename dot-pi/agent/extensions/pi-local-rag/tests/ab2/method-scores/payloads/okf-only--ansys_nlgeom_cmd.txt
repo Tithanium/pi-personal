@@ -1,0 +1,51 @@
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\okf (index.md 2026-10-17, log.md 2026-10-17)
+
+## What does the NLGEOM,ON command do in ANSYS Mechanical APDL?
+
+`NLGEOM,ON` (alias `NLGEOM,1`) is the APDL switch that **enables large-deflection / large-strain (nonlinear geometry) behavior**: element stiffness is recomputed from the deformed configuration and includes geometric stiffness effects (SSAT/KG). It is required wherever rotations, slenderness effects, buckling margins, or large strain matter.
+
+> "`NLGEOM,ON` (alias `NLGEOM,1`) is the APDL switch that enables large-deflection/large-strain (nonlinear geometry) behavior: element stiffness is recomputed from the deformed configuration and includes geometric stiffness effects (SSAT/KG) so it is required wherever rotations, slenderness effects, buckling margins or large strain matter."
+> — `topics/large-displacement-nlgeom.md:11`
+
+### Syntax and aliases
+
+- Spelled `NLGEOM,ON`, `nlgeom,on` (case-insensitive), and alias `NLGEOM,1` — all used interchangeably in the sources.
+  — `topics/large-displacement-nlgeom.md:35`
+- `NLGEOM,OFF` (i.e. `NLGEOM,0`) explicitly disables it; seen in `Exemples_ANSYS/td-44/xjoint_pipe_with_warped_flaw.dat:87` and `td-10/vertebral_body_input.dat:78`.
+
+### When it is used (contexts confirmed in the tutorial set)
+
+It is placed in the **`/SOLU`** section, typically alongside `ANTYPE` (static, transient, soil), `NROPT`, `NSUBST`, `OUTRES`, etc. Verified across 43 tutorials:
+
+| Context | Example files (verbatim comments) |
+|---|---|
+| **Static** large deflection | `td-1/full_non_linear.dat:138` — `nlgeom,on  ! Turn on large deflection` |
+| **Buckling / post-buckling** | `td-21/buckling.dat:153` — `nlgeom,on  ! Large deflection is activated` |
+| **Transient** (impact, crimping, HHT) | `td-19/DiggerArm-Flexible.dat:33` — `nlgeom,on  ! Turn on Large Deformation Effects`; `td-42` wirecrimp, `td-17` impact |
+| **Soil / geostatic** | `td-52/SequentialEmbankmentCase1.dat` — `NLGEOM,ON "LARGE DEFORMATION TURNED ON"` |
+| **Hot rolling / rezoning** | `td-27/Hot_Rolling_Model.dat:112` — `nlgeom,on  ! Turn on nonlinear geometry effects` |
+| **Contact** (NROPT,UNSYM or full NR) | `td-56` threaded connection, `td-61` spring coil, `td-64` fretting fatigue, `td-25` stent |
+| **Hyperelastic / usermat** | `td-38/sample_usr.dat:38` — `NLGEOM,ON` (Neo-Hookean, simple shear) |
+| **Modal perturbation** (nonlinear) | `td-13` cyclic/full modal perturb — `nlgeom,on  ! Include large deformation effects` |
+| **Thermal + structural** (staged) | `td-18/denture_structural.dat` — repeated `nlgeom,on` per load step (60–600 °C) |
+| **Rate / creep** | `td-47/solder_ball_contact.dat:211` — `nlgeom,on  ! to make hydrostatic stress available` |
+
+### What it does NOT do
+
+- It is **not** a material nonlinearity switch — material nonlinearity is handled by `TB` (e.g. `tb,hyper,neo`, `tb,plastic,biso`) and `TBTEMP`/`TBDEF`. `NLGEOM,ON` addresses **geometric** nonlinearity only.
+- The bundle notes that "the full formulation details (e.g. exact geometric-stiffness update semantics) are **'not verified'** since the manuals are binary PDFs, not page-parsed." The authoritative full syntax reference lives in the *Ansys Mechanical APDL Command Reference* PDF and the *Theory Reference* PDF (both present on disk but not page-parsed in this bundle).
+  — `topics/large-displacement-nlgeom.md:11` and `topics/large-displacement-nlgeom.md:28`–`31`
+
+### Related commands often seen alongside NLGEOM
+
+- `NROPT,UNSYM` / `NROPT,FULL` — Newton-Raphson solver options
+- `NSUBST,nint,nmax,nmin` — substep control (large-deformation analyses need many substeps)
+- `AUTOTS,ON` — automatic time stepping
+- `OUTRES,ALL,ALL` — save all results at all substeps
+- `STABILIZE,CONSTANT,ENERGY` — post-buckling stabilization (td-21)
+- `NLDIAG` / `NLHIST` — NL diagnostic / history control (mentioned in `topics/driving-ansys-from-host-code.md:110`)
+
+### Verification status
+
+- **Verified by grep** on the `.dat` sources in `Exemples_ANSYS/` (43 tutorials contain `NLGEOM,ON` or `NLGEOM,1`).
+- The **Command Reference PDF** and **Theory Reference PDF** are present in `Main_documentation_ANSYS/` but are binary and were **not page-parsed**; the bundle's description of the command's function is derived from the tutorial comments and the bundle's own curation, not from a verbatim manual entry.

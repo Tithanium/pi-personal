@@ -1,7 +1,7 @@
 /**
  * subprocessSmoke.ts — THE visible classical-subagent runner for the hook.
- * Shared by the SMOKE validation path and the production D subprocess
- * (subprocessD.ts). Presentation is DELEGATED to subagentRender.ts — the
+ * Shared by the SMOKE validation path and the production grep & expand subprocess
+ * (subprocessGrep.ts). Presentation is DELEGATED to subagentRender.ts — the
  * faithful port of the session's registered `subagent` tool renderer — so the
  * hook-spawned subagent looks exactly like an LLM-invoked one:
  *
@@ -129,7 +129,7 @@ export interface VisibleSubagentOpts {
   /** Panel/task label — shown as `subagent <label> [user]`. */
   label: string;
   /**
-   * Optional one-line call-header suffix appended after `[scope]` — the D
+   * Optional one-line call-header suffix appended after `[scope]` — the G
    * path reports `model · thinking <level>` (kept to ONE line; renderCallFrame).
    */
   meta?: string;
@@ -137,10 +137,10 @@ export interface VisibleSubagentOpts {
   agent: RagQueryAgent;
   /** Positional task body given to the child. */
   taskBody: string;
-  /** Silence watchdog override (default 45 s — D runs with a longer one). */
+  /** Silence watchdog override (default 45 s — G runs with a longer one). */
   stallMs?: number;
   /**
-   * Complete payloads that still mean "inject NOTHING" (e.g. D's exact
+   * Complete payloads that still mean "inject NOTHING" (e.g. G's exact
    * UNRELATED answer for an off-corpus prompt — the empty-payload edge).
    */
   isVoidPayload?: (finalText: string) => boolean;
@@ -170,7 +170,7 @@ export async function runVisibleSubagent(opts: VisibleSubagentOpts): Promise<Smo
   const label = opts.label;
   // RUN-START marker: which subagent, which agent file, budget, process —
   // plus the model/thinking level this run was configured with (extended,
-  // not replaced; asserted by tests/smoke/run-d-live.mjs U2).
+  // not replaced; asserted by tests/smoke/run-grep-live.mjs U2).
   trace(`run start label=${label} agent=${opts.agent.filePath || opts.agent.model || "-"} timeoutMs=${timeoutMs} pid=${process.pid} model=${opts.agent.model ?? "-"} thinking=${opts.agent.thinkingLevel ?? "off"}`);
 
   // THE live display (seam): ONE accumulator for the child message stream
@@ -244,7 +244,7 @@ export async function runVisibleSubagent(opts: VisibleSubagentOpts): Promise<Smo
   // widget factory INSIDE ctx.ui.setWidget (interactive-mode.js ~1870
   // `component = content(this.ui, theme)`) — a throw propagates back into
   // render(); swallowing it leaves the widget FROZEN on its last snapshot for
-  // the whole run (the D-path defect: detached theme.fg → real-Theme
+  // the whole run (the G-path defect: detached theme.fg → real-Theme
   // `tokenAnsi` TypeError). Log ONE line per distinct failure, tagged for
   // grep-ability, and render an error line instead of a frozen frame.
   let lastRenderError = "";
@@ -480,7 +480,7 @@ export async function runVisibleSubagent(opts: VisibleSubagentOpts): Promise<Smo
     }
 
     const finalText = (run.finalText ?? "").trim();
-    // Complete-but-void payload (D's UNRELATED edge): ✓ on the panel, hook
+    // Complete-but-void payload (G's UNRELATED edge): ✓ on the panel, hook
     // injects nothing.
     if (run.ok && finalText && opts.isVoidPayload?.(finalText)) {
       finalize(run, false);

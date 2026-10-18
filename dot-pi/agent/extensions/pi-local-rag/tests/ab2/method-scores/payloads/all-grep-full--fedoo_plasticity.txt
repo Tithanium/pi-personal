@@ -1,0 +1,365 @@
+# Modeling isotropic von Mises (J2) plasticity with hardening in fedoo — 2D plane-strain plastic bending
+
+## 1. Constitutive law: two interchangeable routes
+
+fedoo offers **two** ways to define isotropic J2 / von Mises plasticity with isotropic hardening, and the corpus treats them as interchangeable for a solid `StressEquilibrium` problem:
+
+> "fedoo has two ways to define isotropic **J2 / von Mises** plasticity with isotropic hardening on a solid `StressEquilibrium` problem: 1. `fd.constitutivelaw.ElastoPlasticity` … Pedagogical; the docstring says to prefer Simcoon for production … 2. `fd.constitutivelaw.Simcoon("EPICP", props)` — the external **simcoon** UMAT, recommended for computational analyses."
+> — `okf/concepts/j2-plasticity-constitutive-laws.md` (Overview)
+
+Both give the same physical answer — the corpus cross-validates them:
+> "the `plasticity/shear_test.py` example cross-validates `mat=1` (EPICP) vs `mat=2` (ElastoPlasticity) at identical peak von Mises (1295.31 vs 1295.309 MPa)."
+> — `okf/concepts/j2-plasticity-constitutive-laws.md`; confirmed by `Exemples_fedoo/plasticity/shear_test.py:45-58` and `okf/log.md` ("mat switch … mat=2 ElastoPlasticity cross-validated vm 1295.309")
+
+### Option A — `Simcoon("EPICP", props)` (recommended for production)
+
+Exact constructor (fedoo 1.0.1):
+```python
+fd.constitutivelaw.Simcoon(umat_name, props, tangent_mode=1, name="")
+```
+> "(`tangent_mode` is forwarded to the simcoon tangent evaluation; the default 1 requests the continuum tangent, per the wrapper comment)." — `okf/concepts/j2-plasticity-constitutive-laws.md`; docstring: "The regular constructor is ``Simcoon(umat_name, props, tangent_mode=1, name="")``." — `Code_source_fedoo/fedoo/constitutivelaw/simcoon_umat.py:52-53`
+
+EPICP prop order, verified from `props_label` in source (`simcoon_umat.py:425-435`):
+```python
+elif umat_name == "EPICP":
+    self.n_statev = 8
+    self.props_label = {
+        "E": 0, "nu": 1, "alpha": 2,
+        "sigmaY": 3, "k": 4, "m": 5,
+    }  # powerlaw sigma_e = sigmaY + k * eps_p^m
+    self.statev_label = {"T": 0, "P": 1, "EP": slice(2, 8)}
+```
+
+| index | name | meaning |
+|---|---|---|
+| 0 | `E` | Young modulus |
+| 1 | `nu` | Poisson ratio |
+| 2 | `alpha` | thermal expansion (0.0 if unused) |
+| 3 | `sigmaY` | initial yield stress |
+| 4 | `k` | isotropic power-law hardening modulus |
+| 5 | `m` | isotropic power-law hardening exponent |
+
+Hardening law: **`σ_e(p) = σY + k · p**m`**, `n_statev = 8`, `statev_label = {"T": 0, "P": 1, "EP": slice(2, 8)}` (scalar accumulated plastic strain `P` at index 1, plastic-strain tensor `EP` at 2:8) — exportable by those labels (`okf/concepts/j2-plasticity-constitutive-laws.md`, Props table).
+
+### Option B — `ElastoPlasticity` (native, readable reference)
+
+Exact constructor (fedoo 1.0.1), from `Code_source_fedoo/fedoo/constitutivelaw/elasto_plasticity.py:54-58`:
+```python
+fd.constitutivelaw.ElastoPlasticity(young_modulus, poisson_ratio, yield_stress, name="")
+```
+
+Hardening is added **after** construction via `set_hardening_function(function_type, **kwargs)`:
+- `function_type="power"` → hardening stress **`R(p) = h * p**beta`** (`h` ≥ 0 required, `beta` > 0 required).
+- `function_type="user"` → kwargs `hardening_function` and `hardening_function_derivative`, both callables of accumulated plastic strain `p`.
+> "``function_type="power"`` defines ``R(p) = h * p**beta``. ``function_type="user"`` accepts ``hardening_function`` and ``hardening_function_derivative`` callables." — `elasto_plasticity.py:131-134` (method docstring)
+
+Yield function:
+```python
+def yield_function(self, stress, plasticity):
+    """Evaluate the von Mises yield function."""
+    return (
+        stress.von_mises() - self.yield_stress - self.hardening_function(plasticity)
+    )
+```
+— `elasto_plasticity.py:201-205`. So `R(p)` is the **added** isotropic-hardening term on top of the initial `yield_stress` (perfectly plastic ⇒ `R(p) = 0`, e.g. `set_hardening_function("power", h=0, beta=1)`) — `okf/concepts/j2-plasticity-constitutive-laws.md`.
+
+Class docstring (mechanism + status), `elasto_plasticity.py:12-30`:
+> "The stress integration uses a vectorized radial-return algorithm for the von Mises yield criterion. … In a geometrically nonlinear analysis, this law is a corotational extension of the same additive small-strain model written on the logarithmic strain. … This makes the response objective under finite rotations, but it is not a multiplicative finite-plasticity model (there is no decomposition :math:`\mathbf{F} = \mathbf{F}^e \mathbf{F}^p`)."
+
+Minimal definition with power-law hardening (`okf/concepts/j2-plasticity-constitutive-laws.md`, "Minimal definition"):
+```python
+E, nu, Re = 200e3, 0.3, 300.0   # MPa
+k, m     = 1000.0, 0.3          # hardening modulus / exponent
+material = fd.constitutivelaw.ElastoPlasticity(E, nu, Re, name="ConstitutiveLaw")
+material.set_hardening_function("power", h=k, beta=m)
+```
+
+### Mandatory caveats for `ElastoPlasticity`
+
+- **Pedagogical only** — "This Python implementation is intended only for pedagogical use and as a readable reference implementation. For computational analyses, prefer :class:`fedoo.constitutivelaw.Simcoon`, which provides optimized constitutive updates and algorithmically consistent tangent options." — `elasto_plasticity.py:28-31`; and: "The returned elastoplastic tangent is the continuum tangent evaluated at the updated stress. It is not the algorithmically consistent tangent of the discrete radial-return integration. Consequently, global Newton convergence is not guaranteed to be quadratic for finite plastic increments or non-proportional loading paths." — `elasto_plasticity.py:32-36`
+- **No plane stress** — `get_elastic_matrix("2Dstress")` raises `NotImplementedError` with the message "For plane-stress models or through-thickness shell plasticity, use a Simcoon plasticity law, e.g. fedoo.constitutivelaw.Simcoon("EPICP", props), which supports the 2Dstress assumption." — `elasto_plasticity.py:110-117`
+- **`set_hardening_function` is mandatory** before a plastic integration: "The hardening function has not been defined. Call set_hardening_function first." (RuntimeError) — `elasto_plasticity.py:191-195`
+- **`corate` is a weakform attribute**, not a material attribute: "setting `corate` on the material object is a **no-op** in 1.0.1" — `okf/concepts/stress-equilibrium-nlgeom.md`
+- Internal state: `n_statev=7`, `statev_label={"P": 0, "EP": slice(1, 7)}` — `elasto_plasticity.py:66-72` (vs EPICP's `P` at index 1 / `EP` at 2:8 — do not confuse the two layouts)
+
+## 2. Modeling space for a 2D plane-strain beam
+
+```python
+fd.ModelingSpace("2Dplane")   # or "2D" — equivalent
+```
+> "'2D' or '2Dplane': general 2D problems, with default coordinates 'X' and 'Y' and plane strain assumption … '2Dstress': same as '2D' but using plane stress assumption for mechanical problems"
+> — `Code_source_fedoo/fedoo/core/modelingspace.py:14-19` (and `"2D"` is remapped to `"2Dplane"` at line 35)
+
+All the corpus's plastic-bending examples use `fd.ModelingSpace("2Dplane")`: `Exemples_fedoo/plasticity/2DplasticBending.py:9`, `2DplasticBending_from_scratch.py:11`. `Quick_Start.rst:33` documents the choice: "The dimension of the modeling space car be '3D' or '2D' … The dimension of the space may also be set to '2Dstress' for planar problem based on the plane stress assumption."
+
+Mesh (full signature from `okf/concepts/nonlinear-problem.md`):
+```python
+mesh = fd.mesh.rectangle_mesh(nx=41, ny=21, x_min=0, x_max=L, y_min=0, y_max=h,
+                              elm_type="quad4", name="Domain")
+```
+> "`rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1, elm_type="quad4", ndim=None, name="")`; `nx`/`ny` are node counts, `elm_type` in `tri3`/`tri6`/`quad4`/`quad8`/`quad9`." — `okf/concepts/nonlinear-problem.md`
+
+## 3. Weak form
+
+For a 2D plane-strain plastic bending solid, use the standard solid equilibrium weak form (not a beam kinematic — the corpus models "plastic bending" with a solid plate/box):
+
+```python
+wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom=True)
+```
+
+Exact signature (fedoo 1.0.1), `Code_source_fedoo/fedoo/weakform/stress_equilibrium.py:64-71`:
+```python
+def __init__(self, constitutivelaw, incompressibility=None,
+             convert_tangent=True, name="", nlgeom=None, space=None):
+```
+Docstring on `nlgeom` (`stress_equilibrium.py:50-58`):
+> "If True, the geometrical non linearities are activate based on the updated lagrangian method. … If nlgeom == 'UL' the updated lagrangian method is used (same as True). If nlgeom == 'TL' the total lagrangian method is used. If not defined, the problem.nlgeom parameter is used instead."
+
+The class docstring also notes: "This weak form can be used for solid in 3D or using a 2D plane assumption (plane strain or plane stress)." and "This weak form accepts geometrical non linearities if simcoon is installed. (nlgeom should be in {True, 'UL', 'TL'}. … several different corotational formulation may be used by setting the corate attribute." — `stress_equilibrium.py:24-36`
+
+Options actually used by the corpus examples:
+- `2DplasticBending.py:46`: `wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom=NLGEOM)` with `NLGEOM = True` (line 11); the reduced-integration variant `fd.weakform.StressEquilibriumRI("ConstitutiveLaw", nlgeom=NLGEOM)` and `wf.incompressibility = "fbar"` are present but commented out (lines 45, 48-51).
+- `shear_test.py:59-61`: `wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom=NLGEOM, incompressibility="fbar")` with `NLGEOM = "UL"` (line 10) and `wf.corate = "log"` (line 62) — note `corate` is set **on the weak form**.
+- `01-simple/visualization.py:56`: `material = fd.constitutivelaw.Simcoon("EPICP", props)` + `wf = fd.weakform.StressEquilibriumRI(material, nlgeom="UL")` — reduced-integration variant for a plastic case.
+- `plastic_bending_3D` (3D sibling): "NLGEOM='UL', f-bar incompressibility" — `okf/examples/plastic-bending.md` (3D verified run).
+
+**Incompressibility / volumetric locking** — relevant when deep plastic flow approaches incompressibility (ν→0.5). From the `incompressibility` property docstring, `stress_equilibrium.py:748-788`:
+> "Nearly incompressible materials lead to volumetric locking with the standard displacement formulation. The available methods are: * None (default) … * "auto" … * "mean_dilatation": … the tangent matrix remains symmetric … * "sri": legacy small-strain B-bar … * "fbar": F-bar method where the volume change is evaluated at the element center. The consistent non symmetric tangent matrix is used for "quad4" and "hex8" elements (not available for '2Daxi' and with the total lagrangian method). … This attribute should be defined before the creation of the associated assembly. Elements with constant strain ("tri3", "tet4") or reduced integration elements are not improved by these methods: see `fedoo.weakform.StressEquilibriumMixed` or `fedoo.weakform.StressEquilibriumRI`."
+
+`StressEquilibriumRI` (reduced integration + hourglass control), `stress_equilibrium_ri.py:229-262`:
+> "This weak form combines `StressEquilibrium` with `HourglassStiffness` to control the hourglass deformation modes … It should only be used with ``hex8`` or ``quad4`` elements … it uses one Gauss point by default and adds the hourglass stabilization proposed by Flanagan and Belytschko." Signature: `StressEquilibriumRI(constitutivelaw, hourglass_stiffness=0.01, convert_tangent=True, name="", nlgeom=None, nlgeom_hourglass=False, space=None)`.
+
+`03-advanced/incompressibility_comparison.py` is the corpus's dedicated study of exactly this setting — "Cook's membrane … Plane strain and ν=0.499 make the response nearly incompressible, while a J2 law adds plastic flow. The Python `ElastoPlasticity` law is used here for clarity; production models can use the equivalent optimized Simcoon law." (docstring, lines 1-30) — comparing the standard formulation, `mean_dilatation`, `fbar`, and `StressEquilibriumRI`.
+
+## 4. Nonlinear solver: `fd.problem.NonLinear`
+
+Exact signature (`Code_source_fedoo/fedoo/problem/non_linear.py:15`):
+```python
+fd.problem.NonLinear(assembly, nlgeom=False, name="MainProblem")
+```
+> "`assembly`: an `Assembly` object **or its registered name** (str) … `nlgeom`: `False` by default — this is the **fallback** value: a weak form whose own `nlgeom` is `None` takes its setting from `problem.nlgeom` … A weak form that sets `nlgeom` explicitly keeps that value." — `okf/concepts/nonlinear-problem.md`
+
+Defaults (`non_linear.py:32-45`):
+```python
+self.nr_parameters = {
+    "err0": None,                  # default error for NR error estimation
+    "criterion": "Force",
+    "tol": 5e-3,
+    "max_subiter": 16,
+    "dt_increase_niter": None,
+    "norm_type": 2,
+    "force_elastic_stiffness": False,
+    "elastic_initial_guess": False,
+    "adaptive_stiffness": False,
+    "assume_cvg_at_max_subiter": False,
+    "check_early_divergence": True,
+}
+```
+
+Note the **nlgeom fallback rule**: the corpus's bending example sets `nlgeom=True` on the *weak form* while the problem keeps its default `nlgeom=False`; "the explicit weak-form value is the one in effect" — `okf/concepts/nonlinear-problem.md`.
+
+### Newton–Raphson convergence criterion
+
+`pb.set_nr_criterion(criterion="Force", **kargs)` (`non_linear.py:703`), `criterion` in `["Displacement", "Force", "Work"]` (else `NameError`: 'criterion must be set to "Displacement", "Force" or "Work"', line 763). Key kargs from the docstring (`non_linear.py:703-760`): `err0` (None ⇒ auto: for Force, the current total force norm is recomputed each iteration; a zero norm uses 1, "making tol an absolute residual tolerance in force units"), `tol` (5e-3), `max_subiter` (16), `dt_increase_niter` (None ⇒ `max_subiter//3`), `norm_type` (2), `force_elastic_stiffness` (Quasi-Newton / initial-stiffness), `elastic_initial_guess`, `adaptive_stiffness` ("xi-blending between safe (often elastic) and tangent stiffness matrices"), `assume_cvg_at_max_subiter` (DANGEROUS), `check_early_divergence` (True: aborts when the error stays within 0.1% of the previous for 4 consecutive subiter, or spikes >100×).
+
+**Verified failure mode in the corpus — "Force" vs "Displacement"** (`okf/concepts/nonlinear-nr-criterion.md`):
+> "The Force criterion normalizes the NR residual by the external-force norm ‖F_ext‖. It fails when ‖F_ext‖ ≈ 0 … 1. **Kinematically-driven problems** (pure displacement/rotation loads with ‖F_ext‖ ≈ 0) … 2. **Force relaxation to zero** (load ramped up then removed, e.g. the springback step of `plasticity/2DplasticBending.py`): once F_ext → 0 the normalized residual has a dt-independent floor (0.76755 in the bending springback) → `dt_min` error. Use **"Displacement"** for both cases — verified … on `plasticity/2DplasticBending.py` (15 s PASS, final state within 2.2e-4 mm of the exact zero-load equilibrium). Conversely, the "Displacement" criterion stalls on some stiff force-driven contacts (Err ≈ 0.04 → `dt_min`); "Force" is the working choice there."
+
+Also a documented doc/code mismatch: "The default is 'Force' … **Docstring claims `default = "Displacement"`**" — `okf/concepts/nonlinear-nr-criterion.md`. The from-scratch example implements the displacement criterion explicitly: "Check convergence (displacement criterion. Force and work criteria are also possible)" — `2DplasticBending_from_scratch.py`.
+
+**Line search** (used by the corpus's bending example for the springback step): `pb.add_line_search(method="Quadratic", mode="natural", apply_to_bc=True, name=None)` (`non_linear.py:458-513`) — "Line search improves global convergence by scaling the displacement increment dX by a step size α ∈ (0,1] … particularly useful for problems with sharp non-linearities". `2DplasticBending.py` calls `pb.add_line_search()` in step 2.
+
+## 5. How the Newton–Raphson loop is driven
+
+### The high-level driver: `pb.nlsolve(...)`
+
+Full signature (`non_linear.py:1121-1135`):
+```python
+def nlsolve(self, dt: float = 0.1, update_dt: bool = True, tmax: float | None = None,
+            t0: float | None = None, dt_min: float = 1e-6, max_subiter: int | None = None,
+            dt_increase_niter: int | None = None, tol_nr: float | None = None,
+            print_info: int | None = None, save_at_exact_time: bool | None = None,
+            interval_output: int | float | None = None, callback=None,
+            exec_callback_at_each_iter: bool | None = None, dt_max: float | None = None) -> None:
+```
+Semantics (docstring, `non_linear.py:1136-1175`):
+- `dt`: initial time increment; `update_dt=True` → "decrease if the solver has not converged; increase if the solver has converged quickly (see `dt_increase_niter`)".
+- `tmax`: end time; if omitted, `pb.tmax` is used (default 1).
+- `tol_nr` / `max_subiter` / `dt_min` override the NR defaults for this solve call.
+- `interval_output`: "Time step for output if save_at_exact_time is True (default) else number of iter increments between 2 output."
+- `print_info`: 0 nothing / 1 iterations / 2 iterations + NR sub-iterations.
+
+The internal loop (`non_linear.py:1225-1300`) does, per increment:
+1. Truncates `dt` to land exactly on the next output time (`save_at_exact_time`).
+2. `self.set_start(save_results, callback)` — commit the previous converged increment (`U += dU`, constitutive-law state recurrences, constraint hooks) and set up the next one.
+3. `convergence, nb_nr_iter, error = self.solve_time_increment(max_subiter, tol_nr)`.
+4. On convergence: `self.time += self.dtime`; if `update_dt and nb_nr_iter <= dt_increase_niter` then `dt *= 1.25` (capped by `dt_max`).
+5. On failure: `dt *= 0.25`; if `dt < dt_min` → roll back via `to_start()` and `raise RuntimeError("Current time step is inferior to the specified minimal time step (dt_min)")`; else `restart = True` and retry the same increment from the last converged state.
+6. After the loop, the last increment is finalized: `self.set_start(True, callback)`.
+
+Per-increment, `solve_time_increment` (`non_linear.py:932-1118`):
+1. **Elastic prediction**: `self.elastic_prediction()` (`non_linear.py:848-908`) — applies the BC time variation `apply_boundary_conditions(self.t_fact, self.t_fact_old)`, reuses the previous converged tangent (a new tangent is only built for the very first increment), `self.solve()`, and accumulates `self._dU += self.get_X()`. Optional CCD/OGC step-size callbacks can scale the prediction (`self._alpha`).
+2. **NR sub-iteration loop** (`while subiter < max_subiter`):
+   - `self.update(compute="vector")` — recompute out-of-balance force vector; `_update_d()`; `error = self.compute_nr_error()`.
+   - Convergence test: `error < tol_nr and subiter >= self._nr_min_subiter and self._xbc_is_applied() and bc_residual < 10*tol_nr` → return `(1, subiter, error)`.
+   - Early-divergence: `not np.isfinite(error) or error > 100 * prev_error` → return failure; also 4 consecutive subiter with `error > 0.999 * prev_error` → failure (`check_early_divergence`).
+   - Optional `adaptive_stiffness` xi-blending (`A = xi*KE + (1-xi)*KT`), with rollback to the last improving iterate and a full elastic-stiffness restart at `subiter == 3`.
+   - **Update tangent and solve**: `self.update(compute="matrix", updateWeakForm=False)` ("assemble the tangeant matrix"), `self.set_A(A)`, `self.solve_nr_increment()` → `self.solve()` + `self._dU += ...`.
+3. If `assume_cvg_at_max_subiter` → treat as converged; else return `(0, subiter, error)`.
+
+`compute_nr_error()` (`non_linear.py:628-697`) — the three criteria verbatim:
+- **"Displacement"**: `err0 = norm(_dU) + 0.01*norm(_U)` if `_err0 is None` ("Normalize by the current increment (not the total accumulated displacement) so the criterion does not become progressively looser as loading proceeds"); error = `norm(get_X()[dof_free], norm_type) / (err0 * self._alpha)`.
+- **"Force"**: `err0 = norm(get_ext_forces(include_mpc=False))` (re-evaluated each Newton iteration if `_err0 is None`; "if err0 == 0: err0 = 1"); error = `norm(self._get_free_dof_residual(), norm_type) / err0`.
+- **"Work"**: `err0` bootstrapped on first call; error = `norm(get_X()[dof_free] * (B_free + D_free)) / err0`.
+
+Commit semantics (important gotcha, `okf/concepts/nonlinear-set-start.md`):
+> "In fedoo 1.0.1 a user-driven time loop on `fd.problem.NonLinear` is: `pb.set_start()` # commit previous increment (U += dU), start next; `ok, nbNR, err = pb.solve_time_increment()` # compute dU only (does NOT commit) … `NonLinear.solve_time_increment()` … computes the displacement increment `dU` (elastic prediction + Newton-Raphson iterations) but **never commits** it. Committing — `U += dU`, `dU = 0`, constitutive-law `set_start` (internal-variable recurrences) and constraint hooks — happens in `pb.set_start()`, which is also where the time-integrator recurrences advance."
+> Signature gotcha: "NonLinear.set_start(save_results=False, callback=None) — The first positional argument is a **save flag**, not a time step."
+
+Failure/rollback: `to_start()` (`non_linear.py:361-385`) — "Restore the state of the last converged increment … `_dU = 0` … `assembly.to_start(pb)` … re-assembles the tangent matrix at the restored state, so that the next attempt (with a smaller time increment) starts its elastic prediction from the same matrix as the increment that has just been cancelled."
+
+### Manual (from-scratch) NR loop
+
+`Exemples_fedoo/plasticity/2DplasticBending_from_scratch.py` exposes the whole loop explicitly (the pedagogical companion to `nlsolve`):
+
+```python
+n_iter = 20
+tol_nr = 0.05      # newton-raphson tolerance
+max_subiter = 5    # newton-raphson iterations per time step
+pb.dtime = tmax / n_iter
+pb.init_bc_start_value()   # set the initial displacement and forces
+pb.time = 0
+pb.initialize()            # compute the initial stress and elastic matrix
+
+ii = 0
+while pb.time < tmax - err_num:
+    pb.assembly.set_start(pb)   # tangent -> elastic, assemble global matrices
+    if ii != 0:
+        pb.save_results(ii)
+    t_fact_old = pb.time / tmax
+    t_fact = (pb.time + pb.dtime) / tmax
+    pb.apply_boundary_conditions(t_fact, t_fact_old)
+    pb.set_A(pb.assembly.get_global_matrix())
+    pb.set_D(pb.assembly.get_global_vector())
+    pb.solve()
+    pb._Xbc *= 0
+    pb._dU += pb.get_X()
+    err0 = np.max(np.abs(pb._U + pb._dU))
+    convergence = False
+    for subiter in range(max_subiter):      # newton-raphson iterations
+        norm_res = np.max(np.abs(pb.get_X())) / err0
+        if norm_res < tol_nr:               # displacement criterion
+            convergence = True
+            break
+        pb.assembly.update(pb)              # update stress + tangent, assemble
+        pb.set_A(pb.assembly.get_global_matrix())
+        pb.set_D(pb.assembly.get_global_vector())
+        pb.solve()
+        pb._dU += pb.get_X()
+    if not convergence:
+        raise NameError("Newton Raphson iteration has not converged … Reduce the time step.")
+    pb.time += pb.dtime
+    ii += 1
+    pb.assembly.update(pb)
+```
+(verbatim sequence, `2DplasticBending_from_scratch.py:92-165`)
+
+## 6. Complete verified example: 2D plane-strain plastic bending
+
+The canonical recipe, `Exemples_fedoo/plasticity/2DplasticBending.py` — "PASSES on fedoo 1.0.1, headless, ~15 s" (`okf/examples/plastic-bending.md`):
+
+```python
+import fedoo as fd
+import numpy as np
+
+fd.ModelingSpace("2Dplane")          # plane strain
+
+L, h = 16.0, 2.0
+mesh = fd.mesh.rectangle_mesh(nx=41, ny=21, x_min=0, x_max=L,
+                              y_min=0, y_max=h, elm_type="quad4", name="Domain")
+
+E, nu = 200e3, 0.3
+alpha = 1e-5
+Re, k, m = 300.0, 1000.0, 0.25       # hardening sigma = k*eps_p**m
+# Recommended law (mat == 1 in the example, lines 38-44):
+props = np.array([E, nu, alpha, Re, k, m])
+material = fd.constitutivelaw.Simcoon("EPICP", props, name="ConstitutiveLaw")
+# Native law equivalent (used in plastic_bending_3D mat=2):
+# material = fd.constitutivelaw.ElastoPlasticity(E, nu, Re, name="ConstitutiveLaw")
+# material.set_hardening_function("power", h=k, beta=m)
+
+wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom=True)   # NLGEOM = True in the script
+assemb = fd.Assembly.create(wf, "Domain", name="Assembling")
+pb = fd.problem.NonLinear("Assembling")                              # nlgeom default False: wf wins
+
+# remove the 3 rigid modes in 2D:
+bl = mesh.nearest_node([0, 0])          # bottom-left, clamp everything
+br = mesh.nearest_node([L, 0])          # bottom-right, roller
+tc = mesh.nearest_node([L / 2, h])      # top center, imposed displacement
+pb.bc.add("Dirichlet", bl, "Disp", 0)
+pb.bc.add("Dirichlet", br, "DispY", 0)
+pb.bc.add("Dirichlet", tc, "DispY", -5.0, name="disp")
+
+res = pb.add_output("results/bendingPlastic", "Assembling",
+                    ["Disp", "Stress", "Strain", "Statev", "Wm"],
+                    output_type="Node", file_format="fdz", compressed=True)
+
+pb.nlsolve(dt=0.05, tmax=1, update_dt=True, tol_nr=0.05, interval_output=0.05)
+```
+
+Key script lines (verbatim): `fd.ModelingSpace("2Dplane")` (line 9); `NLGEOM = True` (11); `Re = 300; k = 1000; m = 0.25` (39-41); `props = np.array([E, nu, alpha, Re, k, m])` (43); `material = fd.constitutivelaw.Simcoon("EPICP", props, name="ConstitutiveLaw")` (44); `wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom=NLGEOM)` (46); `pb = fd.problem.NonLinear("Assembling")` (63); BC block (71-84: `pb.bc.add("Dirichlet", bottom_left, "Disp", 0)`, `pb.bc.add("Dirichlet", bottom_right, "DispY", 0)`, `pb.bc.add("Dirichlet", top_center, "DispY", uimp, name="disp")` with `uimp = -5`); solve call (87): `pb.nlsolve(dt=0.05, tmax=1, update_dt=True, tol_nr=0.05, interval_output=0.05)`.
+
+**Springback step 2** (same script, lines 89-106) — shows the "Force"-criterion pitfall and its cure:
+```python
+pb.bc.remove("disp")
+F = pb.get_ext_forces("DispY")[top_center]
+pb.bc.add("Neumann", top_center, "DispY", 0, start_value=F)  # no force applied = relaxation
+pb.set_nr_criterion("Force", adaptive_stiffness=True)
+pb.add_line_search()
+pb.nlsolve(dt=0.25, t0=1, tmax=2, update_dt=True, tol_nr=0.05)
+```
+Verified-run note: the doc source uses "Force" there, but the corpus's verified fix is "`set_nr_criterion` 'Force' → 'Displacement' — root cause: the Force criterion normalizes the residual by ‖F_ext‖; during the force-relaxation-to-zero (springback) the normalized error is stuck at a dt-independent floor 0.76755 → `dt_min` error. 'Displacement' converges; final state within 2.2e-4 mm of the exact zero-load equilibrium." — `okf/examples/plastic-bending.md` (Verified run — 2DplasticBending.py).
+
+**Verified numbers** (`okf/examples/plastic-bending.md`): step 1 max vm **1121.06 MPa**, final max vm **1144.60 MPa**, springback **0.219 mm** (861 nodes / 800 quad4). From-scratch variant (nlgeom=False, manual NR, 20 increments, `dt=0.05`, `tol_nr=0.05`, `max_subiter=5`): PASS 7.4 s; end of loading vm GP max 1057.45 MPa, max P 0.347769 (deep plasticity at the center hinge), permanent set 0.296 mm. 3D sibling `plastic_bending_3D.py`: PASS 129.7 s, tip Uy = −8.000000 mm, peak vm GP 1242.7544 / Node 1332.8916 MPa, "end rotation … −0.7521 rad (−43.1°) — consistent with a plastic-hinge state (M_p = Re·w·h²/4 = 3000 N·mm)".
+
+**Post-processing**: von Mises is read with the lowercase component string — "the von Mises component string is lowercase 'vm' ('VoMises' raises TypeError)" (`okf/log.md`); `res.plot("Stress", "vm")` (last line of `2DplasticBending.py`); in `2Dplane`, "Stress is stored 6-component Voigt (`(6, n_points)`); with the 3D EPICP UMAT the ZZ slot is non-zero (XZ/YZ = 0)" (`okf/examples/plastic-bending.md`). Exportable state variables: `"P"` and `"EP"` (see `pb.add_output(..., ["Disp", "Stress", "Strain", "P", "EP", "Wm"])` in `j2-plasticity-constitutive-laws.md` wiring and `shear_test.py:75-77`).
+
+## 7. Minimal wiring summary (both laws interchangeable)
+
+From `okf/concepts/j2-plasticity-constitutive-laws.md` ("Wiring"):
+```python
+wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom="UL",
+                                   incompressibility="fbar")
+fd.Assembly.create(wf, meshname, name="Assembling")
+pb = fd.problem.NonLinear("Assembling")
+# Force criterion default can stall on kinematic/springback loading —
+# see the NR-criterion concept; Displacement is the safe pick there.
+pb.set_nr_criterion("Displacement", tol=5e-3, max_subiter=15)
+res = pb.add_output("results/base", "Assembling",
+                    ["Disp", "Stress", "Strain", "P", "EP", "Wm"])
+pb.nlsolve(dt=0.01, tmax=1, update_dt=True)
+```
+
+Assembly creation pattern (also in the from-scratch script, line 58):
+`fd.Assembly.create(wf, "Domain", "quad4", name="Assembling", mesh_change=False)` — "uses mesh_change=True when the mesh change during the time".
+
+## Source index
+
+- `okf/concepts/j2-plasticity-constitutive-laws.md` — J2 law options, signatures, props, caveats
+- `okf/concepts/nonlinear-problem.md` — NonLinear signature, nr_parameters, nlsolve, 2D recipe
+- `okf/concepts/nonlinear-nr-criterion.md` — Force vs Displacement, failure modes
+- `okf/concepts/nonlinear-set-start.md` — set_start / solve_time_increment commit semantics
+- `okf/concepts/stress-equilibrium-nlgeom.md` — nlgeom values, corate no-op
+- `okf/examples/plastic-bending.md` — verified 2D/3D runs + numbers
+- `Exemples_fedoo/plasticity/2DplasticBending.py` — canonical example
+- `Exemples_fedoo/plasticity/2DplasticBending_from_scratch.py` — manual NR loop
+- `Exemples_fedoo/plasticity/shear_test.py` — EPICP vs ElastoPlasticity cross-check
+- `Exemples_fedoo/01-simple/visualization.py`, `Exemples_fedoo/03-advanced/incompressibility_comparison.py` — EPICP + StressEquilibriumRI; locking comparison
+- `Code_source_fedoo/fedoo/constitutivelaw/elasto_plasticity.py` — native law source
+- `Code_source_fedoo/fedoo/constitutivelaw/simcoon_umat.py:21-100, 425-435` — Simcoon/EPICP source
+- `Code_source_fedoo/fedoo/weakform/stress_equilibrium.py:17-76, 748-788` — weak form + incompressibility
+- `Code_source_fedoo/fedoo/weakform/stress_equilibrium_ri.py:229-290` — reduced-integration variant
+- `Code_source_fedoo/fedoo/problem/non_linear.py:15-85, 325-390, 458-513, 628-697, 703-783, 845-925, 932-1300` — NonLinear, NR loop, nlsolve
+- `Code_source_fedoo/fedoo/core/modelingspace.py:10-40` — ModelingSpace dimensions
+- `Code_source_fedoo/fedoo/core/boundary_conditions.py:199-250` — pb.bc.add API
+- `Documentation_technique/Quick_Start.rst` — 8-step workflow, modeling space, BCs

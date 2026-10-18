@@ -1,0 +1,175 @@
+I now have all needed verbatim passages. Composing the final payload.
+
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\okf (index.md 2026-10-17, log.md 2026-10-17)
+
+## 1. How to set up the nonlinear large-deflection static structural analysis
+
+Select **Large Displacement Static** (this is `ANTYPE,STATIC` + `NLGEOM,ON`), exactly as the Structural Analysis Guide prescribes for "a long, slender bar under bending":
+
+> • When setting ANTYPE and NLGEOM, select Small Displacement Static if you are performing a
+> new analysis and you want to ignore large deformation effects such as large deflection, large
+> rotation, and large strain. Select Large Displacement Static if you expect large deflections (as
+> in the case of a long, slender bar under bending) or large strains (as in a metal-forming problem).
+> Select Restart Current Analysis if you want to restart a failed nonlinear analysis, or if you have
+> previously completed a static analysis and you want to specify additional loads.
+
+`Main_documentation_ANSYS/ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:1614-1619` (Basic tab / "Performing a Static Analysis")
+
+The bundle's own large-displacement topic confirms the semantics of the switch — `NLGEOM,ON` (alias `NLGEOM,1`) is what enables large-deflection/large-strain behavior:
+
+> `NLGEOM,ON` (alias `NLGEOM,1`) is the APDL switch that enables large-deflection/large-strain (nonlinear geometry) behavior: element stiffness is recomputed from the deformed configuration and includes geometric stiffness effects (SSAT/KG) so it is required wherever rotations, slenderness effects, buckling margins or large strain matter.
+
+`okf/topics/large-displacement-nlgeom.md:11`
+
+The bundle's example tutorials all turn it on for the large-deformation cases reviewed (verified spellings `NLGEOM,ON` / `nlgeom,on` / `NLGEOM,1`), e.g. `nlgeom,on` in `stent.dat` (td-25, static balloon-angioplasty load steps, `nropt,full`), `nlgeom,on "Large deflection is activated"` in `buckling.dat` (td-21), and `nlgeom,on` in `springcoil.dat` (td-61). (`okf/topics/large-displacement-nlgeom.md:15-24, 35-37`)
+
+## 2. Solution-control commands for robust convergence
+
+The Solution Controls dialog maps its tabs to exactly these commands (Static/full-transient analyses):
+
+> Basic tab: `ANTYPE, NLGEOM, TIME, AUTOTS, NSUBST, DELTIM, OUTRES, PSTRES`
+> …
+> Sol'n Options: `EQSLV, RESCONTROL`
+> Nonlinear: `LNSRCH, PRED, NEQIT, CNVTOL, RATE, CUTCONTROL` — "Control nonlinear options, such as line search and solution predictor. … Specify the maximum number of iterations that are allowed per substep. … Control bisections. Set convergence criteria."
+> Advanced NL: `NCNV, ARCLEN, ARCTRM, SSTATE` — "Specify analysis termination criteria. Control activation and termination of the arc-length method."
+
+`Main_documentation_ANSYS/ANSYS_Mechanical_APDL_Basic_Analysis_Guide.txt:5325-5376` (Table 5.4 "Relationships Between Tabs of the Solution Controls Dialog Box and Commands")
+
+### Automatic time stepping — `AUTOTS` (on by default)
+
+> ```
+> AUTOTS,Key
+> Specifies whether to use automatic time stepping or load stepping.
+> Key
+>   OFF   Do not use automatic time stepping.
+>   ON    Use automatic time stepping (default).
+>   AUTO  The program determines whether to use automatic time stepping (used by Workbench).
+> Command Default
+> Automatic time stepping is on by default.
+> ```
+>
+> Notes: "Specifies whether to use automatic time stepping (or load stepping) over this load step. If Key = ON, both time step prediction and time step bisection will be used."
+
+`Main_documentation_ANSYS/Ansys_Mechanical_APDL_Command_Reference.txt:9983-10006` (p. 211)
+
+### Newton-Raphson option — `NROPT`
+
+> ```
+> NROPT,Option1,Option2,Optval
+> Specifies the Newton-Raphson options in a static or full transient analysis.
+> Option1
+>   AUTO    Let the program choose the option (default).
+>   FULL    Use full Newton-Raphson.
+>   MODI    Use modified Newton-Raphson.
+>   INIT    Use the previously computed matrix (initial-stiffness).
+>   UNSYM   Use full Newton-Raphson with unsymmetric matrices of elements where the unsymmetric option exists.
+> Option2
+>   CRPL    When applicable in a static creep analysis, activates modified Newton-Raphson with a creep-ratio limit. Valid only when Option1 = AUTO.
+> Optval
+> If Option2 is blank, Optval is the Adaptive Descent Key (Adptky):
+>   ON    Use adaptive descent (default if frictional contact exists). Explicit ON is valid only if Option = FULL.
+>   OFF   Do not use adaptive descent (default in all other cases).
+> ```
+
+`Main_documentation_ANSYS/Ansys_Mechanical_APDL_Command_Reference.txt:53384-53410` (p. 1305)
+
+### Line search — `LNSRCH` (the line-search key; note the command is `LNSRCH`, not `LSEARCH`)
+
+> ```
+> LNSRCH,Key,LSTOL,LStrun
+> Activates a line search to be used with Newton-Raphson.
+> Key
+>   OFF    Do not use a line search.
+>   ON     Use a line search. Note, adaptive descent is suppressed when LNSRCH is on unless explicitly requested on the NROPT command. Having line search on and adaptive descent on at the same time is not recommended.
+>   AUTO   The program automatically switches line searching ON and OFF between substeps of a load step as needed. This option is recommended.
+> LSTOL    Line search convergence tolerance (default = 0.5).
+> LStrun   Truncation key for the line search parameter. Default = OFF, meaning no truncation.
+> Command Default
+> Line search off, unless contact elements are present.
+> ```
+
+`Main_documentation_ANSYS/Ansys_Mechanical_APDL_Command_Reference.txt:45413-45440` (p. 1093)
+
+### Convergence criteria — `CNVTOL`
+
+> ```
+> CNVTOL,Lab,VALUE,TOLER,NORM,MINREF
+> Sets convergence values for nonlinear analyses.
+> ```
+>
+> Structural labels: `F` (Forces), `M` (Moments), `DVOL` (Volume), `HDSP` (Hydrostatic Pressure), `U` (Displacements), `ROT` (Rotations), plus `JOINT` (MPC184 joint constraint check) / `COMP` (volumetric compatibility of 18x elements) / `ENGY` (energy error).
+>
+> Default tolerances if `CNVTOL` is **not** issued: "0.005 (0.5%) for force (F) and moment (M) … 1.0E-4 (0.01%) for volume (DVOL) … 0.05 (5%) for displacement (U) … 0.05 (5%) for hydrostatic pressure (HDSP)".
+>
+> If `CNVTOL` **is** issued with a Lab but no TOLER: "0.05 (5%) for displacement (U) … 1.0E-3 for the volumetric compatibility check (COMP) … 0.05 for energy error (ENGY) … For all other Lab labels, the default tolerance value is 0.005 (0.5%)."
+>
+> NORM: "0 Infinite norm … 1 L1 norm … 2 L2 norm (check SRSS value) (default, except for Lab = U) … 3 Infinite norm … Valid only for Lab = U."
+>
+> "If you choose to specify a TOLER value, it must be greater than zero and less than 1."
+
+`Main_documentation_ANSYS/Ansys_Mechanical_APDL_Command_Reference.txt:17607-17690` (p. 412)
+
+### Non-convergence / termination key — `NCNV`
+
+> ```
+> NCNV,KSTOP,DLIM,ITLIM,ETLIM,CPLIM
+> Sets the key to terminate an analysis.
+> KSTOP
+>   0  Do not terminate the analysis if the solution fails to converge.
+>   1  Terminate the analysis and the program execution if the solution fails to converge (default).
+>   2  Terminate the analysis, but not the program execution, if the solution fails to converge.
+> ```
+
+`Main_documentation_ANSYS/Ansys_Mechanical_APDL_Command_Reference.txt:51110-51120` (p. 1250). (Bundle examples use `NCNV,2` so a diverging/collapsing solution stops the analysis but not the program — e.g. `load_limit_analysis.inp` line 27, td-49; `buckling.dat` line 159, td-21. `okf/topics/automatic-stop-criteria.md:16,27`.)
+
+### Time-step cutback (robustness) — `CUTCONTROL`
+
+> ```
+> CUTCONTROL,Lab,Value,Option
+> Controls time-step cutback during a nonlinear solution.
+> ```
+>
+> Structural-relevant labels:
+> - `DSPLIMIT` — "Set the maximum degree-of-freedom increment allowed within a time step. … default Value = 1.0 x 10^7."
+> - `ROTLIMIT` — "Set the maximum rotation degree-of-freedom increment allowed within a time step. … default Value = 1.0 x 10^7."
+> - `PLSLIMIT` — "Maximum equivalent plastic strain allowed within a time-step (substep). … Default: Value = 0.15 (15 percent)" (for plasticity).
+> - `CUTBACKFACTOR` — "Key to set the cutback factor … valid only when automatic time stepping is on (AUTOTS,ON), which is the default."
+> - `NOITERPREDICT` — disables the iteration predictor (used in td-68 `extrusion.dat` line 161 with `CUTCONTROL,PLSLIMIT,1`).
+
+`Main_documentation_ANSYS/Ansys_Mechanical_APDL_Command_Reference.txt:19445-19490` (p. 462)
+
+### Arc-length method (only for load-decreasing / post-buckling, e.g. a buckling-prone slender bar) — `ARCLEN`/`ARCTRM`
+
+> AUTOTS, LNSRCH, PRED are "ignored when the arc-length method is used." (p. 211/1093 notes above.)
+
+`Main_documentation_ANSYS/Ansys_Mechanical_APDL_Command_Reference.txt:8860, 10004-10010, 45441-45449`. Important interaction: for a **monotonic** static bend you keep `AUTOTS` + `LNSRCH` + `NROPT`; you only switch to `ARCLEN` (with `STABILIZE` for post-buckling, as in td-21 `stabilize,constant,energy,0.00012`) if the load path must turn (snap-through/post-buckling).
+
+## 3. Recommended robust-convergence setup (assembled from the verified commands above)
+
+A standard, robust large-deflection static (thin plate / slender bar bending) block:
+
+```
+/Nsol
+ANTYPE,STATIC
+NLGEOM,ON            ! large-deflection / large-rotation (Structural Guide: "Large Displacement Static")
+ET, ...              ! your plate/shell/solid element
+...
+! --- Solution controls ---
+TIME,1
+AUTOTS,ON            ! automatic time stepping (default; prediction + bisection)
+NSUBST, ...          ! substeps (or let AUTOTS drive them)
+NROPT,FULL           ! full Newton-Raphson  (or AUTO; UNSYM if element/matrix is unsymmetric)
+LNSRCH,AUTO          ! line search, auto on/off per substep — "This option is recommended"
+CNVTOL,F             ! force convergence (default tol 0.005 if no TOLER given)
+! CNVTOL,U           ! optional displacement criterion (default 5%)
+! CUTCONTROL,DSPLIMIT,... / ROTLIMIT,...   ! extra cutback guards if it struggles
+! CUTCONTROL,PLSLIMIT,...                   ! only if plastic
+NCNV,1               ! default: stop analysis+program on non-convergence
+! NCNV,2             ! keep program running (for limit/collapse detection)
+SOLVE
+```
+
+- Thin **plate** (rotation-dominated): add `CUTCONTROL,ROTLIMIT,<v>` and `CUTCONTROL,DSPLIMIT,<v>` to bound increments.
+- **Long slender bar bending**: `NLGEOM,ON` is exactly the documented case; use `NROPT,FULL` + `LNSRCH,AUTO`; if it becomes a buckling/post-buckling path, switch to `ARCLEN`/`ARCTRM` + `STABILIZE` and note `AUTOTS`/`LNSRCH`/`PRED` are then ignored.
+
+Freshness/source note: the bundle's authoritative verbatim command syntax comes from the extracted text mirrors in `Main_documentation_ANSYS/*.txt` (Command Reference p.211 `AUTOTS`, p.1305 `NROPT`, p.1093 `LNSRCH`, p.412 `CNVTOL`, p.1250 `NCNV`, p.462 `CUTCONTROL`; Structural Analysis Guide §2.2.2 `NLGEOM`/Large-Displacement-Static; Basic Analysis Guide §5.4.2 Table 5.4), cross-checked against the `okf/topics` concept files (`large-displacement-nlgeom.md`, `automatic-stop-criteria.md`, `multi-step-loading.md`). The PDFs themselves were not page-parsed; the `.txt` mirrors are the parsed source.

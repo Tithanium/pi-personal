@@ -1,0 +1,176 @@
+I have gathered all the relevant material from the corpus: the `StressEquilibrium` weak form (including its `nlgeom` and `incompressibility` handling), the `rectangle_mesh` builder, and several worked examples. Here is the payload.
+
+---
+
+# fedoo: StressEquilibrium weak form + 2D rectangular mesh
+
+## 1. Defining the mechanical equilibrium weak form
+
+The class is `fedoo.weakform.StressEquilibrium` (source: `Code_source_fedoo/fedoo/weakform/stress_equilibrium.py`).
+
+**Signature** (`stress_equilibrium.py:66`):
+```python
+def __init__(self, constitutivelaw, incompressibility=None,
+             convert_tangent=True, name="", nlgeom=None, space=None):
+```
+
+Key constructor parameters (from the docstring, `stress_equilibrium.py:36`):
+- `constitutivelaw` — material law name (str) or `ConstitutiveLaw` object from `fedoo.constitutivelaw`.
+- `incompressibility` — method to avoid volumetric locking of nearly incompressible materials (default `None` = standard displacement formulation).
+- `convert_tangent` (bool, default `True`) — convert the constitutive corotational Kirchhoff tangent to the formulation tangent (`dS/dE` for TL, spatial Lie for UL). Set `False` only if the law already returns that final tangent.
+- `nlgeom` — `False`, `True`/`'UL'` (updated Lagrangian), or `'TL'` (total Lagrangian). Used in nonlinear problems (`fedoo.problem.NonLinearStatic`/`NonLinearNewmark`). If undefined, `problem.nlgeom` is used.
+- `space` — `ModelingSpace`; if `None`, the active space is used.
+
+It works in 3D or 2D plane assumption (plane strain or plane stress) — docstring line 25:
+> "This weak form can be used for solid in 3D or using a 2D plane assumption (plane strain or plane stress)."
+
+### Geometric nonlinearity
+From the docstring (lines 31-38):
+> "This weak form accepts geometrical non linearities if simcoon is installed. (nlgeom should be in {True, 'UL', 'TL'}...)" and "The consistent geometric stiffness is enabled automatically for finite-strain tangent conversion. Set `geometric_stiffness` explicitly to override that default."
+
+The `nlgeom` attribute docstring (lines 92-99):
+```
+* Set to False if geometric non linarities are ignored.
+* Set to True or 'UL' to use the updated lagrangian method (update the mesh)
+* Set to 'TL' to use the total lagrangian method (base on the initial mesh with initial displacement effet)
+```
+
+Related attributes:
+- `corate` (default `"log_r"`, lines 101-108) — corotational strain measure. Options: `"log_r"` (default, exact log strain with exact polar frame increment, exact simcoon tangent transport), `"log"` (XBM), `"jaumann"`, `"green_naghdi"`/`"gn"`.
+- `geometric_stiffness` (lines ~611): `None` selects the consistent default (enabled for finite-strain tangent conversion, disabled otherwise); set a bool to override. When `True`, calls `_init_nl_strain_op_vir()`.
+- `convert_tangent` (lines ~588).
+
+### Near-incompressibility handling
+Set via the `incompressibility` attribute/parameter. The full property docstring (`stress_equilibrium.py`, `incompressibility` property) lists the accepted values:
+```
+* None (default): standard displacement formulation.
+* "auto": use the most suitable method for each type of element (currently
+  "mean_dilatation" where available). Standard formulation + warning for
+  elements without any method ("tri3", "tet4", ...).
+* "mean_dilatation": mean dilatation method (B-bar based on a volume weighted
+  projection of the dilatation). Equivalent to a mixed formulation with
+  element-wise discontinuous pressure and dilatation eliminated at the element
+  level: only displacement remains and the tangent matrix remains symmetric.
+  One pressure value per element for "quad4","hex8","wed6","tri6","tet10", and
+  a linear pressure for "quad8","quad9","hex20","wed15","wed18". The number of
+  gauss points should be higher than the number of pressure values.
+  Available in small strain and with the updated lagrangian method.
+  Set geometric_stiffness=True for the consistent tangent in finite strain.
+* "sri": legacy small-strain B-bar where dilatation is evaluated at the element
+  center, "quad4" and "hex8" only. Warns with UL finite strain.
+* "fbar": F-bar method (volume change at element center). Consistent non
+  symmetric tangent for "quad4" and "hex8" (not for '2Daxi' nor TL).
+  Reduces to a center-based B-bar correction in small strain.
+```
+> "This attribute should be defined before the creation of the associated assembly." Elements with constant strain ("tri3","tet4") or reduced integration are not improved: see `StressEquilibriumMixed` / `StressEquilibriumRI`. **Incompressibility treatments are ignored with plane-stress assumption** (`_initialize_incompressibility`, line ~430: for `"2Dstress"` space, a non-`"auto"` value emits a warning and the standard plane-stress formulation is used).
+
+Element mapping (`stress_equilibrium.py`, near end):
+```python
+_MEAN_DILATATION_ELEMENTS = {elm: elm + "md" for elm in
+    ["quad4","quad8","quad9","tri6","hex8","hex20","wed6","wed15","wed18","tet10"]}
+_INCOMPRESSIBILITY_ELEMENTS = {
+    None: {},
+    "fbar": {"quad4": "quad4sri", "hex8": "hex8sri"},
+    "sri": {"quad4": "quad4sri", "hex8": "hex8sri"},
+    "mean_dilatation": _MEAN_DILATATION_ELEMENTS,
+    "auto": _MEAN_DILATATION_ELEMENTS,
+}
+```
+So the setter swaps in specialized element types (`quad4`→`quad4md` for mean_dilatation, `quad4`→`quad4sri` for fbar/sri).
+
+## 2. Worked example combining both (2D plastic bending)
+
+`Code_source_fedoo/examples/plasticity/2DplasticBending.py` — the canonical end-to-end usage:
+```python
+fd.ModelingSpace("2Dplane")            # line 11
+NLGEOM = True
+mesh = fd.mesh.rectangle_mesh(
+    nx=41, ny=21, x_min=0, x_max=L, y_min=0, y_max=h,
+    elm_type="quad4", name="Domain",   # lines 22-30
+)
+material = fd.constitutivelaw.Simcoon("EPICP", props, name="ConstitutiveLaw")
+wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom=NLGEOM)  # line 51
+# wf.incompressibility = "fbar"     # commented alternate (line 52)
+assemb = fd.Assembly.create(wf, "Domain", name="Assembling")          # line 64
+pb = fd.problem.NonLinear("Assembling")
+pb.nlsolve(dt=0.05, tmax=1, update_dt=True, tol_nr=0.05, interval_output=0.05)
+```
+
+## 3. Near-incompressibility in practice
+
+`Code_source_fedoo/examples/03-advanced/incompressibility_comparison.py` — Cook membrane comparing all methods:
+```python
+FORMULATIONS = {"Full integration": None, "Mean dilatation": "mean_dilatation",
+                "F-bar": "fbar", "Reduced integration": "reduced_integration"}
+mesh = fd.mesh.rectangle_mesh(nx=NX, ny=NY, x_min=0.0, x_max=1.0,
+                              y_min=0.0, y_max=1.0, elm_type="quad4", name=name)
+if method == "reduced_integration":
+    weakform = fd.weakform.StressEquilibriumRI(material, nlgeom="UL")
+else:
+    weakform = fd.weakform.StressEquilibrium(material, nlgeom="UL",
+                                             incompressibility=method)
+assembly = fd.Assembly.create(weakform, mesh, name=f"assembly_{key}")
+problem = fd.problem.NonLinear(assembly)
+```
+`Code_source_fedoo/tests/test_fbar_small_strain.py:100` — shows the `fbar` consistency warning path:
+```python
+fd.ModelingSpace("2Dplane")
+mesh = fd.mesh.rectangle_mesh(3, 3, elm_type="quad8")
+material = fd.constitutivelaw.ElasticIsotrop(1000.0, 0.3)
+weakform = fd.weakform.StressEquilibrium(material, incompressibility="fbar")
+assembly = fd.Assembly.create(weakform, mesh)
+pb = fd.problem.NonLinear(assembly)
+# with pytest.warns(UserWarning, match="consistent F-bar tangent"): pb.initialize()
+```
+(quad8 has no element-center displacement interpolation, so the *consistent* F-bar tangent is unavailable — only the kinematic correction is kept.)
+
+## 4. The 2D rectangular mesh builder
+
+Function: `fedoo.mesh.rectangle_mesh` (source: `Code_source_fedoo/fedoo/mesh/simple.py:24`), exported via `fd.mesh.rectangle_mesh`.
+
+**Signature** (`simple.py:24`):
+```python
+def rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1,
+                   elm_type="quad4", ndim=None, name=""):
+```
+- `nx, ny` — numbers of **nodes** in the x and y axes (default 11 → 10×10 elements).
+- `x_min, x_max, y_min, y_max` — rectangle boundaries (default unit square).
+- `elm_type` — `'tri3'` (3-node linear triangle), `'tri6'` (6-node), `'quad4'` (4-node quad, default), `'quad8'` (8-node), `'quad9'` (9-node).
+- Returns a `Mesh`.
+
+Implementation notes (`simple.py:59`-on): builds nodes with `np.meshgrid(np.linspace(x_min,x_max,nx), np.linspace(y_min,y_max,ny))`; for `quad9`/`tri6`, forces `nx`,`ny` to odd counts (`int(nx//2*2+1)`). It always creates node sets named `"bottom"`, `"top"`, `"left"`, `"right"` (extra mid-side nodes added for `quad8`). The `ndim` argument lets you tag a 2D mesh as 3D (e.g. `ndim=3` in `tests/test_element_local_frame.py:52`).
+
+Simpler usages across the corpus:
+- `mesh = fd.mesh.rectangle_mesh()` (default unit square quad4) — `examples/01-simple/poison_eq.py:30`, `examples/02-constraints/rigid_tie.py:18`.
+- `mesh = fd.mesh.rectangle_mesh(nx=51, ny=51, elm_type="tri3")` — `examples/adaptive/hessian_recovery.py:20`.
+- `mesh = fd.mesh.rectangle_mesh(10, 10, elm_type="quad8", name="Domain2")` — `examples/homogenization/periodic_homogenization.py:24`.
+- Axisymmetric: `mesh = fd.mesh.rectangle_mesh(nx=21, ny=11, x_min=A, x_max=B, y_min=0.0, y_max=H)` (r = X column 0, z = Y column 1) — `examples/models/axisymmetric/thick_cylinder_inflation_axi.py:32`.
+
+## 5. Modeling-space note (plane assumption)
+Choose the plane assumption with `fd.ModelingSpace(...)`:
+- `"2Dplane"` → plane strain (used with `StressEquilibrium` in `2DplasticBending.py:11`, `tests/test_fbar_small_strain.py:99`).
+- `"2Dstress"` → plane stress. In this space `StressEquilibrium` incompressibility options are **ignored** (standard plane-stress formulation; non-`"auto"` value warns — `stress_equilibrium.py` `_initialize_incompressibility`).
+- 2D axisymmetric uses `"2Daxi"`; note TL is not implemented for 2Daxi (`initialize`, ~line 505: `NotImplementedError "...not implemented with total lagrangian formulation. Use update lagrangian instead."`).
+
+## Minimal recipe
+```python
+import fedoo as fd
+fd.ModelingSpace("2Dplane")
+mesh = fd.mesh.rectangle_mesh(nx=21, ny=21, x_min=0, x_max=10,
+                              y_min=0, y_max=1, elm_type="quad4")
+mat = fd.constitutivelaw.ElasticIsotrop(E=1000.0, nu=0.3)
+wf = fd.weakform.StressEquilibrium(mat, nlgeom="UL",
+                                   incompressibility="mean_dilatation")  # near-incompressible
+asm = fd.Assembly.create(wf, mesh)
+pb = fd.problem.NonLinear(asm)
+# ... pb.bc.add("Dirichlet", mesh.find_nodes("X", 0.0), "Disp", 0.0) ...
+pb.nlsolve(dt=0.05, tmax=1.0, update_dt=True)
+```
+
+**Citations** (paths relative to `C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_fedoo\`):
+- `Code_source_fedoo/fedoo/weakform/stress_equilibrium.py` (class `StressEquilibrium`, sig line 66; `nlgeom` doc ~92; `corate` ~650; `incompressibility` property + setter; element maps; `_comp_F*`, `get_weak_equation`)
+- `Code_source_fedoo/fedoo/mesh/simple.py:24` (`rectangle_mesh`)
+- `Code_source_fedoo/examples/plasticity/2DplasticBending.py`
+- `Code_source_fedoo/examples/03-advanced/incompressibility_comparison.py`
+- `Code_source_fedoo/tests/test_fbar_small_strain.py:100`
+- `Code_source_fedoo/examples/models/axisymmetric/thick_cylinder_inflation_axi.py:32`

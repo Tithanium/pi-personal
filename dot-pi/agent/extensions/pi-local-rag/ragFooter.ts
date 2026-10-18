@@ -4,7 +4,7 @@
  * The injection-outcome summary lives in the footer via ctx.ui.setStatus
  * (user decision: NOT the prompt zone / raw stderr writes). Pure,
  * zero-dependency, standalone (imports NOTHING) so any smoke suite can
- * await-import it directly, exactly like config.ts / subprocessD.ts.
+ * await-import it directly, exactly like config.ts / subprocessGrep.ts.
  */
 
 /** Footer status key (first ctx.ui.setStatus argument) — one entry per RAG outcome; each dispatch outcome overwrites the previous entry. */

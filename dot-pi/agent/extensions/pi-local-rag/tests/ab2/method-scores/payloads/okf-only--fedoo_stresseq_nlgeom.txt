@@ -1,0 +1,47 @@
+The bundle is sufficient. I have everything for both sub-asks.
+
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_fedoo\okf (index.md 2026-10-15, log.md 2026-10-16)
+
+## What the `StressEquilibrium` weak form is for
+
+`StressEquilibrium` is the **mechanical equilibrium weak form for solids** in fedoo — it assembles the solid mechanics balance (internal stress / constitutive law versus external loads) over the mesh, with a constitutive law plugged in. From the dedicated concept:
+
+> "`fd.weakform.StressEquilibrium` is the mechanical equilibrium weak form for solids. Geometric nonlinearities are enabled through its `nlgeom` argument." — `concepts/stress-equilibrium-nlgeom.md:14-16`
+
+Its fedoo 1.0.1 signature:
+
+```python
+fd.weakform.StressEquilibrium(
+    constitutivelaw, incompressibility=None, convert_tangent=True,
+    name="", nlgeom=None, space=None)
+```
+— `concepts/stress-equilibrium-nlgeom.md:19-23`
+
+So it is the standard weak form you pair with a solid constitutive law (`ElasticIsotrop`, `ElastoPlasticity`, `Simcoon("EPICP", ...)`, etc.) and an `Assembly.create(...)` to solve static or nonlinear solid problems. It outputs `Stress` (Voigt order XX, YY, ZZ, XY, XZ, YZ) and `Strain` fields (e.g. `examples/cantilever-3d.md:38`).
+
+It is distinct from the sibling plate/shell (`PlateEquilibrium`), beam (`BeamEquilibrium`) and thermal (`HeatEquation`) weak forms, and has variants `StressEquilibriumRI` / `Mixed` / `Fbar` / `Bbar` for incompressibility (`index.md:45`, `index.md:47`, `concepts/incompressibility-methods.md`).
+
+## What the `nlgeom` parameter does
+
+`nlgeom` switches on **geometric (finite-strain) nonlinearities** — large displacements/rotations — in the equilibrium weak form. Accepted values and meaning, verbatim from the concept:
+
+> - `nlgeom=None` (default) — small-displacement / linear kinematics.
+> - `nlgeom=True` — activate geometrical nonlinearities using the **updated Lagrangian** (UL) method. Equivalent to `nlgeom="UL"`.
+> - `nlgeom="UL"` — updated Lagrangian (same as `True`).
+> - `nlgeom="TL"` — total Lagrangian.
+>
+> The expected values are exactly `{True, 'UL', 'TL'}`. — `concepts/stress-equilibrium-nlgeom.md:26-34`
+
+Key behavioural requirements (same file, lines 37-53):
+
+- **Only meaningful in a nonlinear problem** — `fd.problem.NonLinear` or `fd.problem.NonLinearNewmark`; it has *no effect* on a linear problem.
+- The finite-strain formulation **requires the external `simcoon` library** to be installed.
+- When active, the initial displacement is also considered, and several corotational formulations can be selected via the `corate` attribute. Important gotcha: `corate` is a **weakform attribute** (`StressEquilibrium.corate`), *not* a constitutive-law attribute — setting `corate` on the material object is a **no-op** in 1.0.1 (`concepts/stress-equilibrium-nlgeom.md:44-49`).
+- The consistent geometric stiffness is enabled automatically for the finite-strain tangent conversion; set `geometric_stiffness` explicitly to override (`concepts/stress-equilibrium-nlgeom.md:50-53`).
+
+**Interaction with the problem's own `nlgeom`** (from the NonLinear concept): `fd.problem.NonLinear(assembly, nlgeom=False, name="MainProblem")` has `nlgeom=False` by default as a **fallback** — "a weak form whose own `nlgeom` is `None` takes its setting from `problem.nlgeom`... A weak form that sets `nlgeom` explicitly keeps that value." (`concepts/nonlinear-problem.md:30-34`). So an explicit `nlgeom=True`/`"UL"`/`"TL"` on the weak form always wins.
+
+**Verified usage:** the 2D recipe uses `wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom=True)` with `fd.problem.NonLinear("Assembling")` (the explicit weak-form value is the one in effect) — `concepts/nonlinear-problem.md:100-103`. The 3D cantilever example runs `StressEquilibrium("ElasticLaw", nlgeom=True)` + `NonLinear` + `pb.nlsolve(dt=0.2)` and converged in 5 adaptive steps for an imposed tip displacement `DispY = -500` mm — `concepts/stress-equilibrium-nlgeom.md:55-58`. Note that even an **elastic** law with `nlgeom=True` is already a nonlinear (geometric-only) problem — no plasticity required (`concepts/nonlinear-problem.md:114-116`).
+
+### Confidence / verification
+This is the strongest evidence in the bundle: `concepts/stress-equilibrium-nlgeom.md` carries both `status: stable` and a `verified: { by: pi/FEDOO-agent, at: 2026-10-14T22:49:33Z }` stamp (`concepts/stress-equilibrium-nlgeom.md:8-9`), and its docstring claims are cross-checked by the `nonlinear-problem.md` concept (also `verified` 2026-10-14) and by the run logs (`log.md:38`, `log.md:1128`). No thin/unverified content here; all facts above are confirmed.

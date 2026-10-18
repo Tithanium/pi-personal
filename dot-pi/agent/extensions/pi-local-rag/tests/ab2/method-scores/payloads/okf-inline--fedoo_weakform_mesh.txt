@@ -1,0 +1,256 @@
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_fedoo\okf (index.md 2026-10-15, log.md 2026-10-16)
+
+## Sub-ask 1 — `StressEquilibrium` signature and geometric nonlinearity (`nlgeom`)
+
+The mechanical equilibrium weak form for solids is `fd.weakform.StressEquilibrium`. Exact signature (fedoo 1.0.1, verified against source on 2026-10-14):
+
+```python
+fd.weakform.StressEquilibrium(
+    constitutivelaw, incompressibility=None, convert_tangent=True,
+    name="", nlgeom=None, space=None)
+```
+`concepts/stress-equilibrium-nlgeom.md:19-21`
+
+`nlgeom` accepted values and semantics (verbatim from the concept's docstring summary):
+
+```text
+- `nlgeom=None` (default) — small-displacement / linear kinematics.
+- `nlgeom=True` — activate geometrical nonlinearities using the **updated
+  Lagrangian** (UL) method. Equivalent to `nlgeom="UL"`.
+- `nlgeom="UL"` — updated Lagrangian (same as `True`).
+- `nlgeom="TL"` — total Lagrangian.
+
+The expected values are exactly `{True, 'UL', 'TL'}`.
+```
+`concepts/stress-equilibrium-nlgeom.md:23-31`
+
+Behaviour/requirements — important constraints you must respect:
+
+```text
+- `nlgeom` is only meaningful inside a nonlinear problem
+  (`fd.problem.NonLinear`, `fd.problem.NonLinearNewmark`); it has no effect on
+  a linear problem.
+- The finite-strain formulation **requires the external simcoon library** to be
+  installed.
+- When `nlgeom` is active the initial displacement is also considered and
+  several corotational formulations may be selected through the `corate`
+  attribute. Note `corate` is a **weakform attribute**
+  (`StressEquilibrium.corate`), not a constitutive-law attribute: setting
+  `corate` on the material object is a **no-op** in 1.0.1 (verified
+  2026-10-07, `plasticity/torsion_test.py`).
+- The consistent geometric stiffness is enabled automatically for finite-strain
+  tangent conversion; set `geometric_stiffness` explicitly to override.
+```
+`concepts/stress-equilibrium-nlgeom.md:33-48`
+
+And the weak-form ↔ problem relationship (a weak form that sets `nlgeom` explicitly wins over the problem's `nlgeom` default):
+
+```python
+fd.problem.NonLinear(assembly, nlgeom=False, name="MainProblem")
+```
+- `nlgeom`: `False` by default — this is the **fallback** value: a weak form
+  whose own `nlgeom` is `None` takes its setting from `problem.nlgeom`
+  A weak form that sets `nlgeom` explicitly keeps that value.
+`concepts/nonlinear-problem.md:24-31`
+
+Verified usage (the bundle's reference recipe for exactly this combination — rectangle mesh + `StressEquilibrium` + `nlgeom`):
+
+```python
+import fedoo as fd
+import numpy as np
+
+fd.ModelingSpace("2Dplane")                    # or "2Dstress" for plane stress
+
+L, h = 16.0, 2.0
+mesh = fd.mesh.rectangle_mesh(nx=41, ny=21, x_min=0, x_max=L,
+                              y_min=0, y_max=h,
+                              elm_type="quad4", name="Domain")
+
+E, nu = 200e3, 0.3
+Re, k, m = 300.0, 1000.0, 0.25                 # sigma = k*eps_p**m
+material = fd.constitutivelaw.Simcoon(
+    "EPICP", np.array([E, nu, alpha, Re, k, m]), name="ConstitutiveLaw")
+# fd.constitutivelaw.ElasticIsotrop(E, nu, name="ConstitutiveLaw")
+#   -> with nlgeom=True this is still a NONLINEAR problem (geometric only)
+
+wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom=True)
+
+assemb = fd.Assembly.create(wf, "Domain", name="Assembling")
+pb = fd.problem.NonLinear("Assembling")         # nlgeom default False: wf wins
+...
+pb.nlsolve(dt=0.05, tmax=1, update_dt=True, tol_nr=0.05, interval_output=0.05)
+```
+`concepts/nonlinear-problem.md:49-79` (from `Exemples_fedoo/plasticity/2DplasticBending.py` — PASS on fedoo 1.0.1)
+
+Note from that same concept: "Elastic law + `nlgeom=True` is already a nonlinear (geometric-only) problem — no plasticity needed for `fd.problem.NonLinear`; EPICP (or `ElastoPlasticity`) adds material nonlinearity." `concepts/nonlinear-problem.md:84-85`
+
+## Sub-ask 2 — Near-incompressibility handling (`incompressibility=` argument)
+
+Same signature as above; the `incompressibility` argument selects the volumetric-locking treatment:
+
+```text
+- `None` (default) — standard displacement formulation.
+- `"auto"` — use the most suitable method for each element type (currently
+  `"mean_dilatation"` where available); the standard formulation is kept with a
+  warning for elements without any available method (`tri3`, `tet4`, ...).
+- `"mean_dilatation"` — mean-dilatation (B-bar) method based on a volume
+  weighted projection of the dilatation, equivalent to a mixed formulation with
+  element-wise discontinuous pressure eliminated at the element level. One
+  pressure value per element for `quad4`, `hex8`, `wed6`, `tri6`, `tet10`; a
+  linear pressure for `quad8`, `quad9`, `hex20`, `wed15`, `wed18`. The tangent
+  matrix remains **symmetric**. Available in small strain and with the updated
+  Lagrangian method; set `geometric_stiffness = True` for the consistent
+  finite-strain tangent.
+- `"sri"` — legacy small-strain B-bar method (dilatation at the element
+  centre), `quad4`/`hex8` only. Emits a warning with updated-Lagrangian finite
+  strain because it is not consistent.
+- `"fbar"` — F-bar method (volume change at the element centre). The consistent
+  **nonsymmetric** tangent matrix is used for `quad4` and `hex8`
+  (not available for `2Daxi` nor with the total Lagrangian). In small strain it
+  reduces to a centre-based B-bar volumetric correction.
+
+Any other value raises `ValueError`:
+`"incompressibility should be None, 'auto', 'mean_dilatation', 'sri' or 'fbar'."`
+```
+`concepts/incompressibility-methods.md:27-48`
+
+Gotchas you need to know (verbatim):
+
+```text
+- The attribute must be defined **before** creating the associated assembly.
+- Elements with constant strain (`tri3`, `tet4`) or reduced integration
+  elements are not improved by these methods — use
+  `fd.weakform.StressEquilibriumMixed` or `fd.weakform.StressEquilibriumRI`
+  instead.
+- Incompressibility treatments are **ignored with the plane-stress
+  assumption**.
+```
+`concepts/incompressibility-methods.md:50-57`
+
+Verified combination of near-incompressibility + `nlgeom` (Cook's membrane, `nu=0.499`, `quad4`):
+
+```text
+`Exemples_fedoo/03-advanced/incompressibility_comparison.py` runs all four
+formulations (`None`, `"mean_dilatation"`, `"fbar"`, and `StressEquilibriumRI`)
+on a `quad4` Cook's membrane in plane strain with an `ElastoPlasticity` law
+(`nu = 0.499`, `nlgeom="UL"`). On fedoo 1.0.1 the mean-dilatation and F-bar
+methods agree to four significant figures and reach ≈ 2.29× the tip
+displacement of the untreated element.
+```
+`concepts/incompressibility-methods.md:59-64`
+
+The exact construction pattern used across those four formulations:
+
+```text
+* `Full integration` — `StressEquilibrium(material, nlgeom="UL")` (standard
+  displacement formulation, `incompressibility=None`);
+* `Mean dilatation` — `StressEquilibrium(..., incompressibility="mean_dilatation")`
+  (B-bar projection of the volumetric strain, symmetric tangent);
+* `F-bar` — `StressEquilibrium(..., incompressibility="fbar")`
+  (element-average volume change, nonsymmetric consistent tangent);
+* `Reduced integration` — `weakform.StressEquilibriumRI(material, nlgeom="UL")`
+  (one-point integration with hourglass stabilization).
+```
+`examples/incompressibility-comparison.md:26-35`
+
+Measured effect of the choice (tip displacement / max accumulated plastic strain):
+
+```text
+| Formulation         | tip displacement | max P   |
+|---|---|---|
+| Full integration    | 0.87896          | 0.00137 |
+| Mean dilatation     | 2.00988          | 0.01090 |
+| F-bar               | 2.01025          | 0.01090 |
+| Reduced integration | 1.81188          | 0.00569 |
+```
+`examples/incompressibility-comparison.md:60-65`
+
+## Sub-ask 3 — Creating a 2D rectangular mesh with the mesh builders
+
+The dedicated structured generator is `fd.mesh.rectangle_mesh`:
+
+```text
+| `rectangle_mesh` | 2D rectangle — signature (1.0.1): `rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1, elm_type="quad4", ndim=None, name="")`; `nx`/`ny` are **node counts**; `elm_type` in `tri3`/`tri6`/`quad4`/`quad8`/`quad9` (verified 2026-10-14); it **pre-creates the node sets `bottom`, `top`, `left`, `right`** (base row/column plus mid-side nodes for `quad8`; source `mesh/simple.py:162-199`), so `pb.bc.add("Dirichlet", "left", ...)` works directly; the quad element count is `(nx-1)×(ny-1)` — defaults 11×11 nodes → 121 nodes / 100 `quad4` (verified 2026-10-15) |
+```
+`documentation/mesh.md:30-32`
+
+So in practice:
+
+```python
+import fedoo as fd
+fd.ModelingSpace("2Dplane")          # or "2Dstress" for plane stress
+
+mesh = fd.mesh.rectangle_mesh(nx=41, ny=21,
+                              x_min=0.0, x_max=16.0,
+                              y_min=0.0, y_max=2.0,
+                              elm_type="quad4", name="Domain")
+# mesh.node_sets already contains "bottom", "top", "left", "right"
+```
+`concepts/nonlinear-problem.md:56-59` (same recipe as the verified nonlinear example)
+
+The bundle also flags the lower-level fallback and the full generator list, should you need non-rectangular patches:
+
+```text
+| `structured_mesh_2D` / `generate_nodes` | generic structured 2D mesh / node generation |
+```
+`documentation/mesh.md:41`
+
+```text
+Generators take the discretization counts and element type
+(`elm_type`, e.g. `"quad4"`, `"tri3"`, `"lin2"`) as arguments, for
+example `fd.mesh.hole_plate_mesh(nr=7, nt=7, length=4.0, height=3.0,
+radius=0.6, elm_type="quad4")`.
+```
+`documentation/mesh.md:45-49`
+
+## Wiring it all together (minimal verified recipe)
+
+Combining the three sub-asks, the verified bundle recipe for "2D rectangle + StressEquilibrium + geometric nonlinearity + near-incompressibility" is:
+
+```python
+import fedoo as fd
+import numpy as np
+
+fd.ModelingSpace("2Dplane")                       # "2Dstress" for plane stress
+                                                  # (NB: incompressibility is
+                                                  #  IGNORED in plane stress)
+
+mesh = fd.mesh.rectangle_mesh(nx=41, ny=21,
+                              x_min=0, x_max=16.0,
+                              y_min=0, y_max=2.0,
+                              elm_type="quad4", name="Domain")
+
+# Material: ElasticIsotrop works with nlgeom (geometric-only nonlinearity);
+# ElastoPlasticity or Simcoon("EPICP", ...) adds material nonlinearity.
+material = fd.constitutivelaw.ElasticIsotrop(E=200e3, nu=0.499,
+                                             name="ConstitutiveLaw")
+
+wf = fd.weakform.StressEquilibrium(
+    "ConstitutiveLaw",
+    incompressibility="mean_dilatation",   # or "fbar", "auto", "sri", None
+    nlgeom="UL")                           # True ≡ "UL"; "TL" for total Lagrangian
+
+assemb = fd.Assembly.create(wf, "Domain", name="Assembling")
+pb = fd.problem.NonLinear("Assembling")    # problem.nlgeom=False fallback;
+                                           # explicit wf.nlgeom wins
+bl = mesh.nearest_node([0, 0])
+br = mesh.nearest_node([16.0, 0])
+pb.bc.add("Dirichlet", bl, "Disp", 0)      # pin 3 rigid modes in 2D
+pb.bc.add("Dirichlet", br, "DispY", 0)
+pb.bc.add("Dirichlet", "top", "DispY", -5.0)   # or via the pre-created sets
+
+pb.nlsolve(dt=0.05, tmax=1, update_dt=True, tol_nr=0.05)
+```
+
+The pattern (rectangle_mesh + StressEquilibrium + nlgeom + NonLinear + nlsolve) is verified PASSES in `Exemples_fedoo/plasticity/2DplasticBending.py` per `concepts/nonlinear-problem.md:47-88`, and the `incompressibility=` values against the same weak form are verified in `Exemples_fedoo/03-advanced/incompressibility_comparison.py` per `concepts/incompressibility-methods.md:59-64` / `examples/incompressibility-comparison.md:26-35`.
+
+## Key reminders / gotchas
+
+- `nlgeom` does nothing in a linear problem — you **must** use `fd.problem.NonLinear` (or `NonLinearNewmark`). `concepts/stress-equilibrium-nlgeom.md:33-35`
+- Finite-strain (`nlgeom=True/'UL'/'TL'`) requires the external **simcoon** library. `concepts/stress-equilibrium-nlgeom.md:36-37`
+- `corate` is a **weakform** attribute (`wf.corate`), not a material attribute. `concepts/stress-equilibrium-nlgeom.md:41-48`
+- `incompressibility` must be set **before** `fd.Assembly.create(...)`. `concepts/incompressibility-methods.md:51`
+- `incompressibility` is **ignored** in plane stress (`fd.ModelingSpace("2Dstress")`); use `"2Dplane"` for plane strain. `concepts/incompressibility-methods.md:56-57`
+- `tri3` / `tet4` are not helped by these methods — use `StressEquilibriumMixed` / `StressEquilibriumRI` instead. `concepts/incompressibility-methods.md:52-55`
+- `nx`/`ny` on `rectangle_mesh` are **node counts**, not element counts (element count = `(nx-1)×(ny-1)` for quads). `documentation/mesh.md:30-32`
+- The pre-created node sets `bottom`/`top`/`left`/`right` let you write `pb.bc.add("Dirichlet", "left", ...)` directly. `documentation/mesh.md:30-32`

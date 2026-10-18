@@ -1,0 +1,50 @@
+I have enough to compose the payload.
+
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\okf (index.md 2026-10-17, log.md 2026-10-17)
+
+## What does NLGEOM,ON do in ANSYS Mechanical APDL?
+
+**Core definition (bundle-verified):** `NLGEOM,ON` (alias `NLGEOM,1`) is the APDL solution switch that **enables large-deflection / large-strain (nonlinear-geometry) behavior**: element stiffness is recomputed from the *deformed* configuration and includes geometric stiffness effects, so it is required wherever rotations, slenderness effects, buckling margins, or large strain matter. The full formulation details (exact geometric-stiffness update semantics) are **flagged not-verified by the bundle** because the manuals are binary PDFs, not page-parsed.
+- `topics/large-displacement-nlgeom.md:11` — "`NLGEOM,ON` (alias `NLGEOM,1`) is the APDL switch that enables large-deflection/large-strain (nonlinear geometry) behavior: element stiffness is recomputed from the deformed configuration and includes geometric stiffness effects (SSAT/KG) so it is required wherever rotations, slenderness effects, buckling margins or large strain matter."
+- `topics/large-displacement-nlgeom.md:11` — "the full formulation details (e.g. exact geometric-stiffness update semantics) are 'not verified' since the manuals are binary PDFs, not page-parsed."
+- `topics/large-displacement-nlgeom.md:36` — "`NLGEOM,ON` and `NLGEOM,1` both occur in the sources and are used interchangeably (evidence of the visible alias)."
+
+**Usage pattern (where it goes):** it is placed in the `/SOLU` block, typically right after `ANTYPE` and before the load-step `SOLVE` loop, and is re-issued at the start of each load step in multi-step models.
+- `topics/driving-ansys-from-host-code.md:368-369` — "Large displacement management ... `NLGEOM,on` in the `/SOLU` block before the load-step loop."
+- `topics/driving-ansys-from-host-code.md:110-111` — "the `NLGEOM,on`/`NLDIAG`/`NLHIST` settings in large displacement management and automatic stop criteria."
+
+**Contexts it accompanies (bundle-verified from 10 named tutorials + 43 total that set it):** static, transient, soil (`ANTYPE,SOIL`) and forming analyses; alongside large-strain material models (hyperelastic `tb,hyper`/usermat, `tb,plastic,..,biso`), contact, post-buckling stabilization, rezoning, and soil/geostatic.
+- `topics/large-displacement-nlgeom.md:11` — "it is turned on for every large-deformation case reviewed, under static, transient, soil (ANTYPE,SOIL) and forming analyses, and it accompanies large-strain material models (hyperelastic `tb,hyper`/usermat, `tb,plastic,..,biso`) and contact."
+- `topics/large-displacement-nlgeom.md:37` — "Large-deformation context confirmed alongside NLGEOM: hyperelastic/large-plastic materials (td-38, td-68), contact with NROPT,UNSYM or full NR (td-56, td-61, td-64, td-25, td-42), post-buckling stabilization (td-21), rezoning (td-27) and soil/geostatic (td-52)."
+
+**Verbatim usage from the tutorial sources (in-bundle raw files):**
+- `Exemples_ANSYS/td-18/denture_structural.dat:123` — "nlgeom,on ! Includes large-deflection effects"
+- `Exemples_ANSYS/td-21/buckling.dat:153` — "nlgeom,on ! Large deflection is activated"
+- `Exemples_ANSYS/td-17/impact_rigid.dat:92` — "nlgeom,on ! Turn on large deflection"
+- `Exemples_ANSYS/td-26/bootseal_3d.dat:194` — "nlgeom,on"
+- `Exemples_ANSYS/td-28/fsw.dat:319` — "nlgeom,on !Turn on large deformation effects"
+- `Exemples_ANSYS/td-27/Hot_Rolling_Model.dat:112` — "nlgeom,on ! Turn on nonlinear geometry effects"
+- `Exemples_ANSYS/td-8/nuclear_piping_system.dat:281` — "nlgeom,on ! Non linear geometric effects are turned on"
+- `Exemples_ANSYS/td-32/acl_flexion.dat:150` — "NLGEOM,ON !TURN ON LARGE DEFORMATION EFFECTS"
+- `Exemples_ANSYS/td-40/actuator_beam_input.dat:98` — "NLGEOM,On"
+- `Exemples_ANSYS/td-47/solder_ball_contact.dat:211` — "nlgeom,on ! to make hydrostatic stress available"
+- `Exemples_ANSYS/td-13/full_model_nonlinear_perturb_harm.dat:60` — "nlgeom,on ! Include large deformation effects"
+- `Exemples_ANSYS/td-2/seal_assembly.dat:18` — "nlgeom,on ! large displacement effects considered"
+- `Exemples_ANSYS/td-4/ringforging.dat:41` — "nlgeom,on ! Large deflection is activated"
+- `Exemples_ANSYS/td-31/fit_chaboche_stress.dat:165` — "NLGEOM,ON"
+- `Exemples_ANSYS/td-42/wirecrimp.dat:114` — "nlgeom,on ! Turn on Large Deformation Effects"
+- `Exemples_ANSYS/td-52/SequentialEmbankmentCase1.dat:584` — "NLGEOM,ON !---LARGE DEFORMATION TURNED ON"
+- `Exemples_ANSYS/td-55/inverse_analysis.dat:26` — "nlgeom,on ! Include large deformation effects"
+
+**Alias / spelling variants observed (all interchangeable):** `NLGEOM,ON`, `nlgeom,on`, `NLGEOM,1`, `NLGEOM,On`; the OFF form `NLGEOM, OFF` appears as the opposite switch in the creep model (td-44).
+- `topics/large-displacement-nlgeom.md:35` — "Commands verified: `NLGEOM` (spelled `NLGEOM,ON`, `nlgeom,on` and alias `NLGEOM,1`)"
+- `Exemples_ANSYS/td-44/xjoint_pipe_with_warped_flaw.dat:87` — "NLGEOM, OFF"
+- `Exemples_ANSYS/td-68/extrusion.dat` (via `topics/large-displacement-nlgeom.md:17`) — "`NLGEOM,1` in `extrusion.dat` (PLANE182, `tb,hyper,neo` + `tb,plastic,biso`, `NROPT,UNSYM`)"
+
+**Reference manuals (linked by the bundle as the authoritative sources, not page-verified):**
+- `topics/large-displacement-nlgeom.md:29` — "ANSYS Mechanical APDL Structural Analysis Guide - large-deflection and large-strain analysis (relevance by guide title; not page-verified)."
+- `topics/large-displacement-nlgeom.md:30` — "ANSYS Mechanical APDL Basic Analysis Guide - analysis setup and solution controls (relevance by guide title; not page-verified)."
+- `topics/large-displacement-nlgeom.md:31` — "ANSYS Mechanical APDL Theory Reference - large-deformation formulation background (relevance by guide title; not page-verified)."
+- `topics/large-displacement-nlgeom.md:32` — "ANSYS Mechanical APDL Element Reference - element large-strain options (relevance by guide title; not page-verified)."
+
+**Summary for the parent:** `NLGEOM,ON` (≡ `NLGEOM,1`) turns on the **nonlinear-geometry / large-deflection-large-strain solution option** in APDL. Concretely, per the bundle: element stiffness is recomputed from the deformed configuration with geometric-stiffness contributions included (SSAT/KG), so it is the switch you must set whenever rotations, slenderness, buckling, or large strain are significant. It is placed in `/SOLU` (after `ANTYPE`, before the load-step `SOLVE` loop), often re-issued per load step in multi-step analyses, and is the standard companion for contact, large-strain material models (hyperelastic/biso plasticity), post-buckling runs, rezoning, soil/geostatic, and forming/transient simulations. The exact geometric-stiffness update semantics are flagged **not-verified by the bundle** (manuals are binary PDFs); the four ANSYS PDFs listed in `topics/large-displacement-nlgeom.md:29-32` are the canonical references for the formulation details.

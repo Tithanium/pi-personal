@@ -20,7 +20,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
-// Pin the SAME global pi the main session runs (runner convention, run-d.mjs).
+// Pin the SAME global pi the main session runs (runner convention, run-grep.mjs).
 const cli = join(homedir(), "AppData", "Roaming", "npm", "node_modules",
   "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js");
 if (!process.env.PI_CLI_PATH && existsSync(cli)) process.env.PI_CLI_PATH = cli;

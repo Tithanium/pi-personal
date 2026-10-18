@@ -1,0 +1,51 @@
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_fedoo\okf (index.md 2026-10-15, log.md 2026-10-16)
+
+## Exact function call for a rectangular mesh
+
+The generator is `fd.mesh.rectangle_mesh` (fedoo exports it as `fedoo.mesh.rectangle_mesh`). Full verified signature (fedoo 1.0.1):
+
+```
+rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1, elm_type="quad4", ndim=None, name="")
+```
+
+- `documentation/mesh.md:44` — "| `rectangle_mesh` | 2D rectangle — signature (1.0.1): `rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1, elm_type="quad4", ndim=None, name="")`; `nx`/`ny` are **node counts**; `elm_type` in `tri3`/`tri6`/`quad4`/`quad8`/`quad9` (verified 2026-10-14)"
+- Signature independently confirmed in `concepts/user-weakform.md:70-72` — "Signatures read from the installed package (`inspect.signature` on `fd.WeakForm`, `fd.ModelingSpace.*`, `fd.mesh.rectangle_mesh`)" and `examples/poisson-equation.md:57-59` — "`fd.mesh.rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1, elm_type='quad4', ndim=None, name='')`".
+
+Minimal exact call (unit-square default quad4 mesh):
+
+```python
+import fedoo as fd
+mesh = fd.mesh.rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1,
+                              y_min=0, y_max=1, elm_type="quad4", name="")
+```
+
+- `concepts/user-weakform.md:54` — "mesh = fd.mesh.rectangle_mesh()          # 121 nodes, 100 quad4 elements"
+- `examples/poisson-equation.md:60` — "`fd.mesh.rectangle_mesh()` defaults to `nx=ny=11` → **121 nodes, 100 `quad4` elements**."
+
+Sized/materialized call as used in a verified recipe (`concepts/nonlinear-problem.md:88-90`):
+
+```python
+mesh = fd.mesh.rectangle_mesh(nx=41, ny=21, x_min=0, x_max=L,
+                              y_min=0, y_max=h,
+                              elm_type="quad4", name="Domain")
+```
+
+Quote (nonlinear-problem.md:88): "`mesh = fd.mesh.rectangle_mesh(nx=41, ny=21, x_min=0, x_max=L,`" … (":90") "`elm_type="quad4", name="Domain")`".
+
+## Semantics and gotchas of rectangle_mesh
+
+- **`nx`/`ny` are node counts, not element counts** — `documentation/mesh.md:44`: "`nx`/`ny` are **node counts**". Element grid is `(nx-1)×(ny-1)`; same line: "the quad element count is `(nx-1)×(ny-1)` — defaults 11×11 nodes → 121 nodes / 100 `quad4` (verified 2026-10-15)".
+- **Pre-created boundary node sets**: `documentation/mesh.md:44` — "it **pre-creates the node sets `bottom`, `top`, `left`, `right`** … so `pb.bc.add("Dirichlet", "left", ...)` works directly". Sets have `(nx)` or `(ny)` nodes each: `examples/poisson-equation.md:64` — "node sets `left`/`right`/`top`/`bottom` of 11 nodes each."
+- **Positional-argument order** verified: `examples/tube-compression.md:28` — "`fd.mesh.rectangle_mesh(5, 240, 23, 25, 0, 180)` — 5×240 **nodes**" i.e. positions are `(nx, ny, x_min, x_max, y_min, y_max)`; same call checked in `documentation/mesh.md:127` — "`rectangle_mesh(5, 240, 23, 25, 0, 180)` → 1200 nodes / 956 `quad4`" (5·240 = 1200 nodes, 4·239 = 956 elements).
+- **Triangular variant**: `examples/adaptive.md:36` — "Uses `fd.mesh.rectangle_mesh(nx=51, ny=51, elm_type="tri3")`."
+- **`elm_type` allowed values**: `concepts/nonlinear-problem.md:105-107` — "`rectangle_mesh(...)` … `elm_type` in `tri3`/`tri6`/`quad4`/`quad8`/`quad9`."
+- **Assembly domain name**: `examples/poisson-equation.md:27` — "`fd.mesh.rectangle_mesh()` - default structured quad mesh named "Domain"" — the `name` argument becomes the assembly/domain name (`fd.Assembly.create(wf, mesh, name=...)`).
+
+## Related rectangle/box variants (if "rectangular" means 3D)
+
+- **3D rectangular box**: `box_mesh` — `documentation/mesh.md:47` — "| `box_mesh` | 3D box (`nx, ny, nz` are **node counts**, not element counts; verified `nx=51, ny=7, nz=7` gives `n_nodes=2499`) |".
+- Generic fallback exists but no call signature in the bundle: `documentation/mesh.md:56` — "| `structured_mesh_2D` / `generate_nodes` | generic structured 2D mesh / node generation |" (grep found no worked `structured_mesh_2D(` call anywhere in the bundle — treat `rectangle_mesh` as the documented route).
+
+## Conflicts
+
+None: the signature `rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1, elm_type="quad4", ndim=None, name="")` agrees across `documentation/mesh.md:44`, `concepts/nonlinear-problem.md:105`, `examples/poisson-equation.md:57-59` and `concepts/user-weakform.md:70-72`, all marked verified (2026-10-14/15 against fedoo 1.0.1 source and installed package).

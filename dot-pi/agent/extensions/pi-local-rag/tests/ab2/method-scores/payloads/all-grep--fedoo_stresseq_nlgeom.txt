@@ -1,0 +1,203 @@
+I have all the material needed for a complete answer.
+
+---
+
+# `StressEquilibrium` weak form and the `nlgeom` parameter (fedoo)
+
+## 1. What is the `StressEquilibrium` weak form for?
+
+`fd.weakform.StressEquilibrium` is the **mechanical equilibrium weak form for solid bodies** — the core solid-mechanics equation of the fedoo FEM code. It is defined at:
+
+`Doc_tech_fedoo/Code_source_fedoo/fedoo/weakform/stress_equilibrium.py:17`
+
+```python
+class StressEquilibrium(WeakFormBase):
+    """Mechanical equilibrium equation for solids.
+
+    The main point to consider are:
+      * This weak form can be used for solid in 3D or using a 2D plane
+        assumption (plane strain or plane stress).
+      * Include initial stress for non linear problems or if defined in
+        the associated assembly.
+      * This weak form accepts geometrical non linearities if simcoon is
+        installed. (nlgeom should be in {True, 'UL', 'TL'}. In this case
+        the initial displacement is also considered and several different
+        corotational formulation may be used by setting the corate attribute.
+      * For nearly incompressible material, a method to avoid the volumetric
+        locking should be selected with the incompressibility attribute.
+      * The consistent geometric stiffness is enabled automatically for
+        finite-strain tangent conversion. Set ``geometric_stiffness``
+        explicitly to override that default.
+    """
+```
+(`stress_equilibrium.py:17-31`)
+
+So it is the **balance of momentum / internal vs external force equation for solid structures**, usable in:
+- 3D solids, or
+- 2D plane-strain / plane-stress assumptions,
+- with an optional **axisymmetric** modeling space.
+
+It introduces the displacement variables on the modeling space (`DispX`, `DispY`, and `DispZ` if 3D → vector `Disp`) and takes a material constitutive law:
+
+```python
+    def __init__(
+        self,
+        constitutivelaw,
+        incompressibility=None,
+        convert_tangent=True,
+        name="",
+        nlgeom=None,
+        space=None,
+    ):
+```
+(`stress_equilibrium.py:64-71`)
+
+Key points about what it does:
+- Takes a **material ConstitutiveLaw** (name string or object) as its first argument: `stress_equilibrium.py:34-35`.
+- It is a **second-order (dynamic-capable) evolution**: it sets `self.time_evolution = SECOND_ORDER`; the mass/inertia term is resolved from the material density (or explicit `set_inertia`) and stays absent for static analyses (`stress_equilibrium.py:83-86`; see `get_storage` raising if no density for dynamic: `stress_equilibrium.py:97-113`).
+- It **includes the initial stress** in the weak equation (important for nonlinear / prestressed problems). The weak equation adds the initial-stress term:
+  ```python
+  DiffOp = DiffOp + sum(
+      [0 if eps[i] == 0 else eps[i].virtual * initial_stress[i]
+       for i in range(6)]
+  )
+  ```
+  (`stress_equilibrium.py:169-174`).
+- The internal force is assembled from strain operators × stress: `sigma = ...H[i][j]...` then `DiffOp = sum(... eps[i].virtual * sigma[i] ...)` (`stress_equilibrium.py:156-163`).
+- For **nearly incompressible materials** it avoids volumetric locking via the `incompressibility` argument (`None`, `"auto"`, `"mean_dilatation"`, `"sri"`, `"fbar"`); see the `incompressibility` property (`stress_equilibrium.py:377-423` region, and the setter).
+- For **finite strain**, the consistent geometric stiffness is enabled automatically when tangent conversion is active; you can override with the `geometric_stiffness` attribute:
+  ```python
+  # The initial-stress term completes the consistent TL/UL tangent.
+  if self.geometric_stiffness is None:
+      self.geometric_stiffness = bool(assembly._nlgeom and self.convert_tangent)
+  ```
+  (`stress_equilibrium.py:355-357`).
+
+There are **sibling variants** for special elements:
+- `StressEquilibriumRI` — combines `StressEquilibrium` + hourglass stiffness, one-point integration (for reduced-integration `quad4`/`hex8`).
+- `StressEquilibriumMixed` — mixed formulation for constant-strain elements.
+
+## 2. What does the `nlgeom` parameter do?
+
+`nlgeom` **enables geometric (large-displacement / finite-strain) nonlinearities** in the `StressEquilibrium` weak form. It is only meaningful in a nonlinear problem (`fd.problem.NonLinear` / `NonLinearNewmark`).
+
+### 2a. Accepted values
+
+From the docstring (`stress_equilibrium.py:50-58`):
+```
+nlgeom: bool, 'UL' or 'TL', optional
+    If True, the geometrical non linearities are activate based on the
+    updated lagrangian method. This parameters is used only in the
+    context of NonLinearProblems such as
+    :mod:`fedoo.problem.NonLinearStatic` or
+    :mod:`fedoo.problem.NonLinearNewmark`.
+    If nlgeom == 'UL' the updated lagrangian method is used (same as True).
+    If nlgeom == 'TL' the total lagrangian method is used.
+    If not defined, the problem.nlgeom parameter is used instead.
+```
+
+So the valid set is exactly `{None, True, False, 'UL', 'TL'}`:
+
+| value | meaning |
+|---|---|
+| `None` (default) | fall back to the **problem-level** `pb.nlgeom` |
+| `False` | small-displacement / linear kinematics (no geometric nonlinearity) |
+| `True` | enable geometric nonlinearities using the **updated Lagrangian (UL)** method |
+| `'UL'` | updated Lagrangian (mesh is updated; same as `True`) |
+| `'TL'` | total Lagrangian (based on the initial mesh, with initial-displacement effect) |
+
+### 2b. How the value is resolved
+
+`initialize()` calls `self._initialize_nlgeom(assembly, pb)` (`stress_equilibrium.py:339-340`). That helper is on the base class, `WeakFormBase._initialize_nlgeom` at `Doc_tech_fedoo/Code_source_fedoo/fedoo/core/weakform.py:113-132`:
+
+```python
+    def _initialize_nlgeom(self, assembly, pb):
+        if self.nlgeom is None:
+            nlgeom = pb.nlgeom
+        else:
+            nlgeom = self.nlgeom
+
+        if isinstance(nlgeom, bool):
+            if nlgeom:
+                assembly._nlgeom = "UL"
+            else:
+                assembly._nlgeom = False
+            return
+        else:
+            if isinstance(nlgeom, str):
+                assembly._nlgeom = nlgeom.upper()
+                if assembly._nlgeom in ["UL", "TL"]:
+                    return
+
+        raise ValueError("nlgeom should be in {'TL', 'UL', True, False}")
+```
+
+Key behaviors:
+- **`None` → uses the problem's `nlgeom`** (`pb.nlgeom`). The problem `NonLinear.__init__` is `def __init__(self, assembly, nlgeom=False, name="MainProblem")` with `self.nlgeom = nlgeom` (`non_linear.py:14`, `non_linear.py:63`), and `NonLinearNewmark` forwards it: `pb = NonLinear(assembly, nlgeom=nlgeom, name=name)` (`non_linear.py:1428`).
+- A **bool** is mapped: `True → "UL"`, `False → False`.
+- A **string** is upper-cased and must be `"UL"` or `"TL"`.
+- Anything else raises `ValueError("nlgeom should be in {'TL', 'UL', True, False}")`.
+- After init, the weak form mirrors the resolved value: `self.nlgeom = assembly._nlgeom` (`stress_equilibrium.py:341`).
+
+### 2c. What it changes in the computation
+
+- **UL (`True`/`'UL'`)**: the mesh is updated to the deformed configuration at each iteration and the elementary operators are recomputed:
+  ```python
+  def update(self, assembly, pb):
+      if assembly._nlgeom == "UL":
+          # if updated lagragian method
+          # -> update the mesh and recompute elementary op
+          assembly.set_disp(pb.get_disp())
+  ```
+  (`stress_equilibrium.py:541-546`). The deformation gradient `F = I + grad u` is built and validated (`_comp_F`, `_check_F_validity`), and the **Cauchy stress** is the stored stress (`stress_equilibrium.py:137-147`: for non-TL, `initial_stress = assembly.sv["Stress"]  # Stress = Cauchy for updated lagrangian method`).
+
+- **TL (`'TL'`)**: based on the initial/reference mesh; the weak equation **adds the initial-displacement effect** and uses the second Piola–Kirchhoff stress `PK2`:
+  ```python
+  if assembly._nlgeom == "TL":  # add initial displacement effect
+      eps = self.space.op_strain(assembly.sv["DispGradient"])
+      initial_stress = assembly.sv["PK2"]
+  ```
+  (`stress_equilibrium.py:137-139`). Note: **`2Daxi` (axisymmetric) is NOT implemented with TL** — it raises `NotImplementedError("'2Daxi' ModelingSpace is not implemented with total lagrangian formulation. Use update lagrangian instead.")` (`stress_equilibrium.py:409-413`).
+
+- **Finite-strain tangent conversion** (`convert_tangent`, default `True`): the constitutive "box" (Kirchhoff/corotational) tangent is converted by `simcoon.Lt_convert` to the formulation-consistent tangent — `dS/dE` for TL, or the spatial **Lie (Truesdell)** tangent for UL (`update_2`, `stress_equilibrium.py:600-650` region). This is why the module `import simcoon as sim` is required for the nonlinear path.
+
+### 2d. Requirements / constraints
+
+- **Requires the external `simcoon` library** to be installed for finite-strain use (`import simcoon as sim` at `stress_equilibrium.py:13`; the concept doc confirms "The finite-strain formulation requires the external simcoon library").
+- **Only meaningful in a nonlinear problem** (`NonLinear`, `NonLinearNewmark`); it has no effect on linear problems.
+- The **initial displacement is also considered** when `nlgeom` is active.
+- Several **corotational strain formulations** can be selected via the `corate` attribute (`"log_r"` default, `"log"`, `"jaumann"`, `"green_naghdi"`/`"gn"`, `"log_inc"`, `"log_r_inc"`). **`corate` is a weak-form attribute (`StressEquilibrium.corate`), NOT a material attribute** — setting `material.corate` is a no-op (verified against `plasticity/torsion_test.py`). See `corate` property, `stress_equilibrium.py` (~line 655+).
+- The **consistent geometric stiffness is enabled automatically** for finite-strain tangent conversion (`geometric_stiffness = bool(assembly._nlgeom and self.convert_tangent)`); set `geometric_stiffness` explicitly to override (`stress_equilibrium.py:355-357`).
+- `nlgeom` **interacts with `incompressibility`**: e.g. `incompressibility="sri"` is a legacy small-strain method and emits a warning under `nlgeom="UL"` (`stress_equilibrium.py:496-505`); the `mean_dilatation` method is not implemented for `2Daxi` or TL (`stress_equilibrium.py:507-513`); the consistent F-bar tangent is unavailable under TL / axisymmetric (`stress_equilibrium.py:441-457`).
+
+## 3. Concrete example usage
+
+Verified example, `Doc_tech_fedoo/Exemples_fedoo/03-advanced/neohookean_cantilever.py:74-90`:
+```python
+material = fd.constitutivelaw.Simcoon("NEOHC", [mu, kappa], name="neohookean")
+
+if mesh.elm_type == "hex8":
+    # reduced integration + hourglass control avoids volumetric locking
+    wf = fd.weakform.StressEquilibriumRI(material, nlgeom="UL")
+else:  # hex20: full integration
+    wf = fd.weakform.StressEquilibrium(material, nlgeom="UL")
+# the initial-stress stiffness is part of the tangent under large rotations;
+# it is assembled by default in finite strain (geometric_stiffness=None)
+
+assembly = fd.Assembly.create(wf, mesh, name="assembly")
+
+pb = fd.problem.NonLinear(assembly)
+```
+
+Other verified usages in the example suite all pass on fedoo 1.0.1:
+- `Exemples_fedoo/03-advanced/incompressibility_comparison.py:117-119` — `StressEquilibriumRI(material, nlgeom="UL")` / `StressEquilibrium(..., nlgeom="UL")`.
+- `Exemples_fedoo/02-constraints/rigid_tie.py:21`, `mean_rigid_motion_torsion.py:43`, `disk_rectangle_contact.py:73` — `fd.weakform.StressEquilibrium(material, nlgeom=NLGEOM, ...)`.
+- `Exemples_fedoo/thermal/thermo_meca_weak_coupling_3D.py:87` — `fd.weakform.StressEquilibrium("MechanicalLaw", nlgeom=NLGEOM)`.
+- Contact examples use `nlgeom="UL"` (e.g. `Exemples_fedoo/contact/*` per the OKF log).
+
+The canonical **nlgeom=True** recipe: `Exemples_fedoo/01-simple/simple_cantilever_beam_3D_model_nlgeom.py` — `StressEquilibrium("ElasticLaw", nlgeom=True)` + `problem.NonLinear` + `pb.nlsolve(dt=0.2)`; converged in 5 adaptive steps for imposed tip displacement `DispY = -500` mm (verified on fedoo 1.0.1).
+
+## 4. Summary (one-line answers)
+
+- **`StressEquilibrium` is for:** the mechanical equilibrium equation of solid bodies (3D, 2D plane strain/stress, or axisymmetric) — it builds the internal/external force weak form from a material constitutive law, handling initial stress, optional volumetric-locking relief, and (if finite strain) consistent tangent + geometric stiffness.
+- **`nlgeom` does:** switch the weak form from small-displacement linear kinematics to geometric (large-deformation) nonlinearities, choosing the kinematic framework — `False`/`None`→linear, `True`/`"UL"`→updated Lagrangian (mesh updated), `"TL"`→total Lagrangian (initial mesh + initial-displacement effect). It only applies inside a `NonLinear`/`NonLinearNewmark` problem, requires `simcoon`, and enables the corotational-strain (`corate`) options and automatic consistent geometric stiffness.

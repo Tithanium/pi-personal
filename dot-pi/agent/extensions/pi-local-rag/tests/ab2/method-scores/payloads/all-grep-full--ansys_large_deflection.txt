@@ -1,0 +1,278 @@
+# Nonlinear Large-Deflection Static Structural Analysis in ANSYS Mechanical APDL
+
+## Sub-ask 1 — Setting up the analysis type (geometric nonlinearity)
+
+**Command reference — `NLGEOM` (Ansys_Mechanical_APDL_Command_Reference.txt:51992):**
+
+> `NLGEOM,Key`
+> "Includes large-deflection effects in a static or full transient analysis."
+> Key: "OFF — Ignores large-deflection effects (that is, a small-deflection analysis is specified). This option is the default." / "ON — Includes large-deflection (large rotation) effects or large strain effects, according to the element type."
+> "When large deflection effects are included (NLGEOM (p. 1273),ON), stress stiffening effects are also included automatically."
+> "If used during the solution (/SOLU (p. 1892)), this command is valid only within the first load step."
+> "In a large-deflection analysis, pressure loads behave differently than other load types. For more information, see Load Direction in a Large-Deflection Analysis."
+
+**Structural Analysis Guide (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:1615):**
+> "Select Large Displacement Static if you expect large deflections (as in the case of a long, slender bar under bending) or large strains (as in a metal-forming problem)."
+> "You cannot change this setting after the first load step (that is, after issuing the first SOLVE command)." (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:13846-13852)
+
+**Load-direction caveat (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:12997):**
+> "Accelerations and concentrated forces maintain their original orientation, regardless of the element orientation. Pressure loads always act normal to the deflected element surface, and can be used to model 'following' forces."
+
+**Stress stiffening (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:13085-13092):**
+> "The out-of-plane stiffness of a structure can be significantly affected by the state of in-plane stress … known as stress stiffening, is most pronounced in thin, highly stressed structures, such as cables or membranes." / "For most elements, initial stiffness effects are automatically included when large-deformation effects are activated (NLGEOM,ON)."
+
+**Typical solution block** (Structural Analysis Guide example, ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:3608, 3700):
+```
+antype,static
+nlgeom,on      ! include large-deflection effects
+```
+
+## Sub-ask 2 — Automatic time stepping
+
+**Command reference — `AUTOTS` (Ansys_Mechanical_APDL_Command_Reference.txt:9983):**
+
+> `AUTOTS,Key` — "Specifies whether to use automatic time stepping or load stepping."
+> Key: "OFF — Do not use automatic time stepping." / "ON — Use automatic time stepping (default)." / "AUTO — The program determines whether to use automatic time stepping (used by Workbench)."
+> "Command Default: Automatic time stepping is on by default."
+> "If Key = ON, both time step prediction and time step bisection will be used."
+> "You cannot use automatic time stepping (AUTOTS (p. 211)), line search (LNSRCH (p. 1093)), or the DOF solution predictor (PRED (p. 1526)) with the arc-length method (ARCLEN (p. 178), ARCTRM (p. 180))."
+
+**How the automatic step size is predicted (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:13920-13936):**
+> "Automatic solution control enables automatic time-stepping (AUTOTS,ON). An internal auto-time-step scheme ensures that the time-step variation is neither too aggressive (resulting in many bisection/cutbacks) nor too conservative (time-step size is too small). At the end of a time step, the size of the next time step is predicted based on these factors: Number of equilibrium iterations used in the last time step … Predictions for nonlinear element status change … Size of the plastic strain increment … Size of the creep strain increment."
+
+**Substep controls — `NSUBST` (Ansys_Mechanical_APDL_Command_Reference.txt:54697):**
+> `NSUBST,NSBSTP,NSBMX,NSBMN,Carry` — "Specifies the number of substeps to be taken this load step."
+> NSBSTP: "Number of substeps to be used for this load step … If automatic time stepping is used (AUTOTS (p. 211)), NSBSTP defines the size of the first substep."
+> NSBMX: "Maximum number of substeps to be taken (that is, the minimum time step size) if automatic time stepping is used."
+> NSBMN: "Minimum number of substeps to be taken (that is, the maximum time step size) if automatic time stepping is used."
+> Carry: "OFF — Use NSBSTP to define time step at start of each load step. ON — Use final time step from previous load step as the starting time step (if automatic time stepping is used)."
+> "It is recommended that all fields of this command be specified for solution efficiency and robustness."
+> "Changing the number of substeps upon restarting an analysis during a load step is not recommended. You should only change the number of substeps between load steps."
+
+`DELTIM` is the reciprocal input (Structural Analysis Guide, ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:13874): "The NSUBST and DELTIM commands both achieve the same effect (establishing a load step's starting, minimum, and maximum step size), but by reciprocal means. NSUBST defines the number of substeps to be taken within a load step, whereas DELTIM defines the time-step size explicitly. If automatic time-stepping is off (AUTOTS), then the starting substep size is used throughout the load step."
+
+**Bisection mechanics (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:12985-12990):**
+> "… a time-step size in half whenever equilibrium iterations fail to converge and automatically restart from the last converged substep. If the halved time step again fails to converge, bisection again cuts the time-step size and restart, continuing the process until convergence is achieved or until the minimum time-step size (specified by you) is reached."
+
+**Cutback control — `CUTCONTROL` (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:14048-14056):**
+> "For finer control over bisections and cutback in time-step size, use (CUTCONTROL, Lab, Value, Option)." / "By default, for Lab = PLSLIMIT (maximum plastic strain increment limit), Value is set to 15 percent."
+
+## Sub-ask 3 — Line search
+
+**Command reference — `LNSRCH` (Ansys_Mechanical_APDL_Command_Reference.txt:45413):**
+
+> `LNSRCH,Key,LSTOL,LStrun` — "Activates a line search to be used with Newton-Raphson."
+> Key: "OFF — Do not use a line search." / "ON — Use a line search. Note, adaptive descent is suppressed when LNSRCH (p. 1093) is on unless explicitly requested on the NROPT (p. 1305) command. Having line search on and adaptive descent on at the same time is not recommended." / "AUTO — The program automatically switches line searching ON and OFF between substeps of a load step as needed. This option is recommended."
+> "LSTOL: Line search convergence tolerance (default = 0.5)."
+> "LStrun: Truncation key for the line search parameter. Default = OFF, meaning no truncation."
+> "Command Default: Line search off, unless contact elements are present."
+> "Line search is an alternative to adaptive descent (see Line Search in the Theory Reference)."
+> "LNSRCH (p. 1093),AUTO can be very efficient for problems in which LNSRCH (p. 1093) is needed at only certain substeps."
+
+**Guide discussion (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:13960-13980):**
+> "Automatic solution control toggles line search on and off as needed. For most contact problems, LNSRCH is toggled on. For most non-contact problems, LNSRCH is toggled off."
+> "This convergence-enhancement tool multiplies the calculated displacement increment by a program-calculated scale factor (having a value between 0 and 1), whenever a stiffening response is detected."
+> "When an imposed displacement exists, a run cannot converge until at least one of the iterations has a line search value of 1. The program scales the entire ΔU vector, including the imposed displacement value."
+
+## Sub-ask 4 — Newton-Raphson option
+
+**Command reference — `NROPT` (Ansys_Mechanical_APDL_Command_Reference.txt:53384):**
+
+> `NROPT,Option1,Option2,Optval` — "Specifies the Newton-Raphson options in a static or full transient analysis."
+> Option1: "AUTO — Let the program choose the option (default)." / "FULL — Use full Newton-Raphson." / "MODI — Use modified Newton-Raphson." / "INIT — Use the previously computed matrix (initial-stiffness)." / "UNSYM — Use full Newton-Raphson with unsymmetric matrices of elements where the unsymmetric option exists."
+> "If Option2 is blank, Optval is the Adaptive Descent Key (Adptky): ON — Use adaptive descent (default if frictional contact exists). Explicit ON is valid only if Option = FULL. OFF — Do not use adaptive descent (default in all other cases)."
+> "NROPT (p. 1305),MODI and NROPT (p. 1305),INIT are only applicable with the sparse solver (EQSLV (p. 673),SPARSE)."
+> "If all the elements and the material are symmetric by their mathematical definition and you use the unsymmetric option, the solution accuracy is the same as the symmetric option. However, the analysis will run twice as slow as the symmetric case."
+> "Normally, switching from the symmetric Newton-Raphson option (NROPT (p. 1305),FULL) to the unsymmetric option (NROPT (p. 1305),UNSYM) … is allowed between load steps within the same analysis type."
+
+**Guide details on each option (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:14058-14090):**
+> "Automatic solution control uses the FULL Newton-Raphson option (NROPT) with adaptive descent off if there is a nonlinearity present."
+> "Full (NROPT,FULL): The program uses the full Newton-Raphson procedure, in which the stiffness matrix is updated at every equilibrium iteration."
+> "… Activating adaptive descent (NROPT,FULL,,ON) usually enhances the program's ability to obtain converged solutions for complicated nonlinear problems but is supported only for elements indicated under 'Special Features' … in the Element Reference."
+> "Modified (NROPT,MODI): The program uses the modified Newton-Raphson technique, in which the tangent stiffness matrix is updated at each substep. … This option is not applicable to large-deformation analyses. Adaptive descent is not available."
+> "Initial Stiffness (NROPT,INIT): … This option can be less likely to diverge than the full option, but it often requires more iterations to achieve convergence. It is not applicable to large-deformation analyses."
+> "Full with unsymmetric matrix (NROPT,UNSYM): … If you are running a pressure-driven collapse analysis, an unsymmetric pressure load stiffness might be helpful in obtaining convergence. You can include pressure load stiffness via CNVTOL,PRES."
+> "You should first try NROPT,FULL, then try NROPT,UNSYM if you experience convergence difficulties. (Using an unsymmetric solver requires more computational time …)"
+> "If a multistatus element is in the model, it is updated at the iteration in which it changes status, irrespective of the Newton-Raphson option."
+
+**Predictor (companion option) — Structural Analysis Guide (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:13966-13978):**
+> "Automatic solution control activates a predicator (PRED,ON). If the time-step size is reduced greatly in the current substep, PRED is deactivated." / "For static analyses, the predictor option (PRED command) can extrapolate the solution for the start of each time step using either a linear or a quadratic extrapolation. … The quadratic extrapolation typically predicts better than the linear formulation for solutions with rotational degrees of freedom (ROTX, ROTY, ROTZ)."
+
+## Sub-ask 5 — Convergence criteria and iteration limits
+
+**Command reference — `CNVTOL` (Ansys_Mechanical_APDL_Command_Reference.txt:17607):**
+
+> `CNVTOL,Lab,VALUE,TOLER,NORM,MINREF` — "Sets convergence values for nonlinear analyses."
+> Structural labels: Force = F, Moment = M, Volume = DVOL, Joint Element Constraint Check = JOINT[a], Volumetric Compatibility Check = COMP[b], Energy Error = ENGY[c]; Displacement: U (displacements), ROT (rotations), HDSP (hydrostatic pressure).
+> ENGY note: "ENGY specifies the convergence criterion for structural analysis based on the system of total energy accuracy. It is a combination of force and displacement criterion. The default energy error criterion is generally more relaxed than the default force criterion."
+> VALUE: "Typical reference value for the specified convergence label (Lab). VALUE defaults to the maximum of a program calculated reference or MINREF. … If VALUE is negative, the convergence criterion based on the specified label is removed, including the default convergence criterion value."
+> TOLER: "If CNVTOL (p. 412) is issued with a Lab value specified but no TOLER value, the default tolerance values are: 0.05 (5%) for displacement (U). … 0.05 for energy error (ENGY). For all other Lab labels, the default tolerance value is 0.005 (0.5%)."
+> "If CNVTOL (p. 412) is not issued, the TOLER defaults are as follows: 0.005 (0.5%) for force (F) and moment (M); 1.0E-4 (0.01%) for volume (DVOL); 0.05 (5%) for displacement (U); 0.05 (5%) for hydrostatic pressure (HDSP)."
+> "If you choose to specify a TOLER value, it must be greater than zero and less than 1."
+> NORM: "0 — Infinite norm (check each degree of freedom separately) (default for Lab = U …)"; "1 — L1 norm (check absolute value sum)"; "2 — L2 norm (check SRSS value) (default, except for Lab = U)"; "3 — Infinite norm … The reference is calculated using the infinite norm of the displacement increment of the substep. Valid only for Lab = U."
+> MINREF: "maximum of 0.01 or internally calculated minimum reference value for force (F), moment (M); a small factor times the average element length of the model for displacement (U) convergence; 0.01 for volume (DVOL) convergence."
+
+**Guide convergence summary (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:13939-13958):**
+> "The program continues to perform equilibrium iterations until the convergence criteria (CNVTOL) are satisfied (or until the maximum number of equilibrium iterations is reached (NEQIT)). You can define specific criteria if the default settings are not suitable; however, changes to the default criteria are rarely needed."
+> "The automatic solution convergence check uses the L2-norm of force (and moment) with a tolerance (TOLER) equal to 0.5%, a setting that is appropriate for most cases. In most cases, an infinite norm check on displacement with TOLER equal to 5% is also used in addition to the force convergence check."
+> "By default, the program checks for force (and, when rotational degrees of freedom are active, moment) convergence by comparing the square root sum of the squares (SRSS) of the force imbalances against the product of VALUE*TOLER. The default value of VALUE is the SRSS of the applied loads or MINREF (which defaults to 0.01), whichever is greater."
+> "You should almost always use force convergence checking. … In general, you should continue to use the default value of VALUE; that is, change the convergence criteria by adjusting TOLER, not VALUE. You should make certain that the default value of MINREF = 0.01 makes sense in the context of your analysis."
+> "For displacements, the program bases convergence checking on the change in deflections (Δu) between the current (i) and the previous (i-1) iterations: Δu = ui - ui-1."
+
+**`NEQIT` (Ansys_Mechanical_APDL_Command_Reference.txt:51240):**
+> `NEQIT,NEQIT,FORCEkey` — "Specifies the maximum number of equilibrium iterations for nonlinear analyses."
+> "Command Default: The maximum number of equilibrium iterations per substep is set between 15 and 26, depending on the physics of the problem."
+> FORCEkey: "FORCE — Forces one iteration per substep. … This option is intended primarily for use by the Ansys Workbench interface."
+
+**Guide on bisection when iterations are exhausted (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:13959-13964):**
+> "Automatic solution control sets the value of NEQIT to between 15 and 26 iterations, depending upon the physics of the problem. The idea is to use a small time step with fewer quadratically converging iterations. … If the convergence criteria have not been satisfied within this number of equilibrium iterations, and if auto time-stepping is on (AUTOTS), the program attempts to bisect. If bisection is not possible, then the analysis either terminates or moves on to the next load step (according to NCNV command settings)."
+
+**Solver choice for robustness (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:13880-13898):**
+> "Automatic solution control activates the sparse direct solver (EQSLV,SPARSE) for most cases."
+> "If it is a beam/shell or beam/shell and solid structure, use the sparse direct solver. If it is a 3D solid structure and the number of degrees of freedom is relatively large (that is, 200,000 or more degrees of freedom), use the PCG solver. If the problem is ill-conditioned … or has insufficient displacement boundary constraints, use the sparse direct solver."
+> (Structural Static Analysis, ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:1636): "Sparse direct solver (default for linear and nonlinear, static and full transient analyses)"
+
+**Arc-length alternative for instability (Ansys_Mechanical_APDL_Command_Reference.txt:8848-8870):**
+> `ARCLEN` — "ON — Use the arc-length method." MAXARC default = 25, MINARC default = 1/1000.
+> "The arc-length method predicts the next time increment (that is, load factor increment). Therefore, the AUTOTS (p. 211) and PRED (p. 1526) commands are ignored when the arc-length method is used. The STABILIZE (p. 1929) and LNSRCH (p. 1093) commands are also ignored."
+> "The arc-length method cannot be used in a multiframe restart." / "ARCLEN (p. 178) cannot be used for any load step that has no applied load or displacement." / "The arc-length method can only be used with the sparse solver (EQSLV (p. 673),SPARSE)."
+> `ARCTRM,Lab,VAL,NODE,DOF` — "L — Terminates the analysis if the first limit point has been reached." / "U — Terminates the analysis when the displacement first equals or exceeds the maximum desired value."
+> (ANSYS_Mechanical_APDL_Command_Reference.txt:8863): "For difficult problems, one suggestion is to increase the initial number of substeps (NSUBST (p. 1331)), and to prevent the arc-length radius from increasing too rapidly (MAXARC = 1)."
+
+**Solution-transition fallback for collapse/snap-through (ANSYS_Mechanical_APDL_Advanced_Analysis_Guide.txt:1851-1860):**
+> "The analysis involves snap-through of a slender beam under pressure. A static solution will have difficulty converging for this model at the point of snap-through."
+> ```
+> soloption                   ! Transition to a quasi solution when the static solution fails to converge (default settings)
+> soloption,ttos,time,0.1     ! Attempt a transition back to static solution after solving the transient for 0.1 sec
+> ```
+> "Use the solution transition method to achieve convergence in the following situations: Rigid body motion … Convergence difficulty due to contact chattering. … Collapse or buckling analysis."
+> "it is important to define density for all materials when using this method."
+
+## Sub-ask 6 — Recommended solution control block (assembled from sources)
+
+```
+/SOL
+antype,static          ! Static analysis
+nlgeom,on              ! Large-deflection (large rotation) effects + automatic stress stiffening
+                       !   (valid only in the first load step)
+nsubst,100,2000,50     ! First substep = 100 (AUTOTS starting size), max 2000, min 50
+                       !   "It is recommended that all fields of this command be specified for
+                       !    solution efficiency and robustness."
+autots,on              ! Automatic time stepping (default ON) — prediction + bisection
+nropt,full             ! Full Newton-Raphson (stiffness updated every iteration)
+                       !   (NROPT,unsym if convergence troubles, e.g. pressure-driven collapse)
+linsrch,auto           ! Line search auto-toggled; recommended (or ON for stiffening problems)
+cnvtol,f,,,0.005       ! Optional: keep force tolerance at 0.5% (default); adjust TOLER, not VALUE
+time,1                 ! End time of load step (default 1.0)
+outres,all,1           ! In nonlinear runs, by default only the last substep is written
+solve
+```
+
+## Sub-ask 7 — Example scripts in the corpus demonstrating the setup
+
+**`Exemples_ANSYS/models_examples/mwe_run_stackline/stackline_code_ANSYS_beam.txt:52-64`** (slender beam/cable in bending, closest to the question's "long slender bar"):
+```
+/SOL
+ANTYPE,0
+NLGEOM,1
+NSUBST,20,200,5        ! Allow bisection: 20 initial, up to 200, min 5
+OUTRES,ALL,1
+TIME,1
+AUTOTS,1
+PSTRES,1
+LNSRCH,ON              ! Line search helps cable-like problems
+SOLVE
+
+TIME,2                  ! Must increment TIME for 2nd load step
+NSUBST,50,500,10        ! More substeps for the force application
+AUTOTS,1
+LNSRCH,ON
+FK,2,FY,Ftest
+SOLVE
+```
+
+**`Exemples_ANSYS/models_examples/mwe_run_cone_ecrase/cone_ecrase_pilot_node.txt:227-233`** (thin plate indentation, force-displacement curve):
+```
+NLGEOM,1
+NSUBST,100,0,0
+AUTOTS,1
+TIME,1
+OUTRES,ALL,1
+/STATUS,SOLU
+SOLVE
+```
+README (Exemples_ANSYS/models_examples/mwe_run_cone_ecrase/README.md:22): "A single load step (`NLGEOM,on`, `NSUBST,100`, `AUTOTS,on`, `TIME,1`) ramps the plate down by `dH_pedale = 5 mm`."
+
+**`Exemples_ANSYS/models_examples/buckling_manuel_Load_control.txt:44-52`** (slender column, load-controlled, near buckling):
+```
+/SOL
+NLGEOM,1
+NSUBST,10000,0,0
+AUTOTS,1
+TIME,1
+OUTRES,ALL,1
+/STATUS,SOLU
+SOLVE
+```
+
+**`Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:11856-11862`** (nonlinear buckling of a stiffened cylinder — very small increments to predict the critical load):
+```
+/solu
+antype,static
+nlgeom,on                       ! Specify large deflection
+pred,off                        ! No prediction occurs
+time,1
+nsubst,100,500,10               ! Minimum time increment is 2e-3
+rescontrol,define,all,1         ! Write all files for multiframe restart
+outres,all,all                  ! Write all solution items to the database
+solve
+```
+Context (line 11848): "the load must be allowed to increase using very small time increments so that the expected critical buckling load can be predicted accurately."
+
+**`Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:5158-5165`** (brake squeal base analysis — full nonlinear NR with UNSYM):
+```
+ANTYPE, STATIC            ! Perform static solve
+OUTRES, ALL, ALL          ! Write all element and nodal solution results for each sub steps
+NROPT, UNSYM              ! Specify unsymmetric Newton-Raphson option to solve the problem
+RESCONTROL,DEFINE,ALL,1   ! Control restart files
+NLGEOM, ON                ! Activate large deflection
+AUTOTS, ON                ! Auto time stepping turned on
+TIME, 1.0                 ! End time = 1.0 sec
+```
+
+**`Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:2126-2131`** (hyperelastic seal — common controls across all load steps):
+```
+antype,static                ! Static / quasi-static analysis type
+rescontrol,define,all,1      ! Restart files available at every substep
+nlgeom,on                    ! Allow large deformation
+eqslv,sparse                 ! Direct sparse solver
+outres,all,all               ! Write out RST files for each substep
+```
+Per-load-step controls (lines 2135-2147): "Load Step 1: `time,1.0` … `nsubst,50,2000,50` … The corresponding time step sizes are 0.02s, 5.0E-04s, and 0.02s, respectively."
+
+**`Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:15478-15480`** (rubber boot seal): "A nonlinear static analysis is performed in three load steps. Large-deflection effects are included in the analysis via the command NLGEOM,ON." → `antype,static` / `nlgeom,on`.
+
+**`Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:19440-19450`** (solder bump residual creep — large-deflection + creep):
+```
+NLGEOM,ON    ! Includes large-deflection effects
+RATE,ON      ! Perform implicit creep analysis
+TIME,150     ! Set load step end time
+KBC,0        ! Loads are ramped
+...
+NLGEOM,ON    ! Includes large-deflection effects
+AUTOTS,ON    ! Turn on auto time step
+KBC,1        ! Loads are step changed
+TIME,450     ! Set load step end time
+SOLVE        ! Solve load step
+```
+
+**`Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:17790`** (ACL ligament): "Large-deflection effects are included in the analysis (NLGEOM,ON). Automatic time stepping is in effect, with an initial time increment of 0.001 seconds."
+
+## Key cross-constraints (from Command Reference)
+
+- `NLGEOM,ON` is valid only in the first load step (Ansys_Mechanical_APDL_Command_Reference.txt:52023-52024).
+- `NROPT,MODI` and `NROPT,INIT` "are not applicable to large-deformation analyses" (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:14072, 14078) — for a large-deflection run, stick with `FULL`, `UNSYM`, or `AUTO`.
+- Line search and adaptive descent should not both be on (Ansys_Mechanical_APDL_Command_Reference.txt:45417-45423; ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:13968-13970).
+- `ARCLEN` disables `AUTOTS`, `PRED`, `LNSRCH`, and `STABILIZE` (Ansys_Mechanical_APDL_Command_Reference.txt:8861-8862).
+- In a nonlinear analysis, "By default, only the last substep is written to the results file" (ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:13880) — use `OUTRES,ALL,ALL` (or `OUTRES,ALL,1` for each substep) to keep the whole path for force-displacement curves.
+- `FSUM` with `NLGEOM,ON` generates total reaction forces on the deformed geometry (Ansys_Mechanical_APDL_Command_Reference.txt:33281-33284); "the sum of reaction forces at the constrained points will be approximately zero" at free points in a large-deflection analysis (line 41987).

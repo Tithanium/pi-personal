@@ -1,0 +1,233 @@
+I now have comprehensive information. Let me compose the final payload.
+
+---
+
+## Creating a `ModelingSpace` in fedoo for 2D Plane and 3D Problems
+
+### 1. Constructor Signature
+
+From `Code_source_fedoo/fedoo/core/modelingspace.py:4-47`:
+
+```python
+fd.ModelingSpace(dimension, name="Main")
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `dimension` | `str` | One of: `"2D"`, `"3D"`, `"2Dplane"`, `"2Dstress"`, `"2Daxi"` |
+| `name` | `str`, default `"Main"` | Registry name to access this space later |
+
+The docstring states:
+
+> ```
+> dimension: str in ['2D', '3D', '2Dplane' or '2Dstress']
+>     Type of modeling space.
+>     * '2D' or '2Dplane': general 2D problems, with default coordinates 'X' and 'Y' and plane strain assumption
+>     * '3D' for 3D problems with default coordinates 'X', 'Y' and 'Z'
+>     * '2Dstress': same as '2D' but using plane stress assumption for mechanical problems
+>     * '2Daxi': same as '2D' but using axisymmetric assumption for mechanical problems
+> ```
+> `Code_source_fedoo/fedoo/core/modelingspace.py:17-22`
+
+**Key behaviour in the constructor** (`modelingspace.py:30-57`):
+- `"2D"` is immediately aliased to `"2Dplane"`.
+- An assertion enforces `dimension in {"3D", "2Dplane", "2Dstress", "2Daxi"}`.
+- Coordinates `X` and `Y` are always created. If `dimension == "3D"`, coordinate `Z` is added and `ndim = 3`; otherwise `ndim = 2`.
+- The new space is registered in `ModelingSpace.__dic[name]` and **becomes the active space** (`ModelingSpace._active = self`).
+
+### 2. Valid Dimension Values — Summary
+
+| Value | Meaning | Coordinates | Assumption | `ndim` |
+|-------|---------|-------------|------------|--------|
+| `"2D"` | Alias for `"2Dplane"` | X, Y | Plane strain | 2 |
+| `"2Dplane"` | 2D plane strain | X, Y | Plane strain | 2 |
+| `"2Dstress"` | 2D plane stress | X, Y | Plane stress (σ_zz = 0) | 2 |
+| `"2Daxi"` | 2D axisymmetric | X (radial r), Y (axial z) | Axisymmetric | 2 |
+| `"3D"` | Full 3D | X, Y, Z | None | 3 |
+
+### 3. Minimal Examples
+
+#### 3D problem
+From `Documentation_technique/Quick_Start.rst:37`:
+```python
+import fedoo as fd
+
+fd.ModelingSpace("3D")
+```
+
+From `Exemples_fedoo/thermal/thermal_condution_3D.py:11`:
+```python
+fd.ModelingSpace("3D")
+
+meshname = "Domain"
+fd.mesh.import_file("../../util/meshes/gyroid.msh", name="Domain")
+mesh = fd.Mesh[meshname]
+
+K = 500
+c = 0.500
+rho = 7800
+material = fd.constitutivelaw.ThermalProperties(K, c, rho, name="ThermalLaw")
+wf = fd.weakform.HeatEquation(material)
+assemb = fd.Assembly.create(wf, meshname, name="Assembling")
+```
+
+#### 2D Plane Strain
+From `Exemples_fedoo/thermal/thermal_condution_2D.py:11`:
+```python
+fd.ModelingSpace("2Dplane")
+
+fd.mesh.rectangle_mesh(nx=21, ny=21, x_min=0, x_max=L, y_min=0, y_max=L,
+                       elm_type="quad4", name="Domain")
+mesh = fd.Mesh["Domain"]
+
+material = fd.constitutivelaw.ThermalProperties(K, c, rho, name="ThermalLaw")
+wf = fd.weakform.HeatEquation(material)
+assemb = fd.Assembly.create(wf, meshname, name="Assembling")
+```
+
+#### 2D Plane Stress
+From `Documentation_technique/heterogeneous.rst:60` and `okf/concepts/nonlinear-problem.md:85`:
+```python
+fd.ModelingSpace("2Dstress")
+```
+
+From `okf/concepts/nonlinear-problem.md:85-88` (verified 2D recipe):
+```python
+fd.ModelingSpace("2Dplane")  # or "2Dstress" for plane stress
+
+L, h = 16.0, 2.0
+mesh = fd.mesh.rectangle_mesh(nx=41, ny=21, x_min=0, x_max=L,
+                              y_min=0, y_max=h,
+                              elm_type="quad4", name="Domain")
+
+E, nu = 200e3, 0.3
+material = fd.constitutivelaw.Simcoon("EPICP", np.array([E, nu, alpha, Re, k, m]), name="ConstitutiveLaw")
+wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom=True)
+```
+
+#### 2D Axisymmetric
+From `Exemples_fedoo/models/axisymmetric/thick_cylinder_inflation_axi.py:31`:
+```python
+fd.ModelingSpace("2Daxi")
+```
+Convention: **r = X, z = Y** (radial along X, axial along Y).
+
+### 4. Multiple Modeling Spaces (FE2 / Homogenization)
+
+From `Exemples_fedoo/FE2/FE2.py:5-7`:
+```python
+# Define the Modeling Space - Here 2D problem with plane stress assumption.
+fd.ModelingSpace("2Dplane", "macro_space")
+fd.ModelingSpace("3D", "micro_space")
+```
+
+From `Exemples_fedoo/homogenization/periodic_homogenization_from_scratch.py:18-22`:
+```python
+if dim == 2:
+    fd.ModelingSpace("2Dplane")
+else:
+    fd.ModelingSpace("3D")
+```
+
+### 5. Managing the Active Space
+
+The class provides several static methods (`modelingspace.py:84-113`):
+
+```python
+# Make a specific space active:
+fd.ModelingSpace.set_active("Main")       # by name
+fd.ModelingSpace.set_active(my_space)      # by object
+
+# Get the currently active space:
+active = fd.ModelingSpace.get_active()
+
+# Get all defined spaces:
+all_spaces = fd.ModelingSpace.get_all()
+
+# Access by name (class-getitem syntax):
+space = fd.ModelingSpace["macro_space"]
+```
+
+Also on the instance:
+```python
+space.make_active()  # set this instance as active
+```
+
+### 6. Key Properties and Methods
+
+From `modelingspace.py`:
+
+| Method/Property | Line | Signature | Purpose |
+|----------------|------|-----------|---------|
+| `ndim` | :121 | property → int | 2 or 3 |
+| `name` | :126 | property → str | The registry name |
+| `get_dimension()` | :59 | → str | Returns `"2Dplane"`, `"3D"`, `"2Dstress"`, or `"2Daxi"` |
+| `is_axisymmetric` | :68 | property → bool | `True` if `"2Daxi"` |
+| `new_variable(name)` | :147 | → None | Register a scalar field |
+| `new_vector(name, list_variables)` | :177 | → None | Group variables into a vector |
+| `derivative(u, x=0, ordre=1, decentrement=0, vir=0)` | :195 | → DiffOp | Create derivative operator |
+| `variable(u)` | :210 | → DiffOp | Reference a variable |
+| `op_strain(InitialGradDisp=None)` | :233 | → list[DiffOp] | Symbolic 6-component strain operator |
+| `op_div_u()` | :309 | → DiffOp | Divergence of displacement |
+| `new_coordinate(name)` | :133 | → None | Add a coordinate (normally not needed) |
+| `list_variables()` | :203 | → list[str] | All variable names |
+| `list_vectors()` | :211 | → list[str] | All vector names |
+
+### 7. User-Defined Weak Form Workflow (2D example)
+
+From `Documentation_technique/user_problems.rst:32-53`:
+
+```python
+import fedoo as fd
+
+space = fd.ModelingSpace("2D")
+space.new_variable("U")
+
+dU_dX = space.derivative("U", "X")
+dU_dY = space.derivative("U", "Y")
+
+equation = dU_dX.virtual * dU_dX + dU_dY.virtual * dU_dY
+weakform = fd.WeakForm(equation)
+
+mesh = fd.mesh.rectangle_mesh()
+assembly = fd.Assembly.create(weakform, mesh)
+problem = fd.problem.Linear(assembly)
+
+problem.bc.add("Dirichlet", "left", "U", 0)
+problem.bc.add("Dirichlet", "right", "U", 1)
+problem.solve()
+```
+
+### 8. Navier-Stokes Example Showing ndim-Adaptive Variable Creation
+
+From `Exemples_fedoo/user_equation/navier_stokes.py:27-57`:
+
+```python
+space = fd.ModelingSpace("2D")
+
+# Inside the weakform class __init__:
+self.space.new_variable("Vx")
+self.space.new_variable("Vy")
+if self.space.ndim == 3:
+    self.space.new_variable("Vz")
+    self.space.new_vector("V", ["Vx", "Vy", "Vz"])
+else:
+    self.space.new_vector("V", ["Vx", "Vy"])
+
+self.space.new_variable("P")
+```
+
+This pattern (checking `self.space.ndim`) is how you write dimension-adaptive weak forms.
+
+### 9. `fd.ModelingSpace` is exported at top level
+
+From `Code_source_fedoo/fedoo/__init__.py:23`:
+```python
+from .core import (
+    ...
+    ModelingSpace,
+    ...
+)
+```
+
+So you always use `fd.ModelingSpace(...)` after `import fedoo as fd`.

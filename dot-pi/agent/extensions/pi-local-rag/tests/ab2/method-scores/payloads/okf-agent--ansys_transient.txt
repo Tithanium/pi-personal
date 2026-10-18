@@ -1,0 +1,332 @@
+I have all the evidence needed. Composing the payload now.
+
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\okf (index.md 2026-10-17, log.md 2026-10-17)
+
+# Nonlinear full transient dynamic analysis in ANSYS Mechanical APDL — fast time-varying load, large deflections
+
+Everything below is extracted verbatim from the verified tutorials (td-12, td-17, td-7, td-1) and the Technology Demonstration Guide text in this bundle. The four fully-worked APDL files that constitute the core evidence are `Exemples_ANSYS/td-12/Full_Transient_Analysis1.dat`, `Exemples_ANSYS/td-17/impact_elastic.dat`, `Exemples_ANSYS/td-7/cam_shaft_assembly.dat` and the Guide text around the impact chapter.
+
+## 1. Which analysis type command do I use?
+
+**`ANTYPE,TRANS`** inside the `/SOLU` block, **`TRNOPT,FULL,,,,,HHT`** (or `NMK`) for the full direct-transient method, **`NLGEOM,ON`** for large deflections, with density defined on the material (`MP,DENS,...` — required for dynamic analyses, seen in td-17).
+
+```
+antype,trans                        ! Perform a transient analysis
+nlgeom,on                           ! Turn on large deflection
+trnopt,full, , , , ,HHT             ! Full method with HHT algorithm
+tintp,0.1                           ! Damping value
+time,0.28e-4                        ! End time
+nsub,100,10000,100                  ! Initial,max,min number of substeps
+outres,all,none
+outres,nsol,all                     ! Writes nodal solution data for all substeps
+outres,v,all                        ! Writes velocities for all substeps
+outres,a,all                        ! Writes accelerations for all substeps
+solve
+```
+> `Exemples_ANSYS/td-17/impact_elastic.dat:60-70`
+
+```
+mp,dens,1,8930                      ! Density of copper
+tb,plas,1,,,biso                    ! Bilinear isotropic definition
+tbdata,1,400e6                      ! Yield stress (Pa)
+```
+> `Exemples_ANSYS/td-17/impact_plastic.dat:39-41`
+
+The Guide (same bundle) gives the canonical solution-control block for a nonlinear transient impact with large deflection:
+
+> Large-strain effects, large displacements, and large rotations are included in the analysis (NLGEOM,ON).
+> Automatic time-stepping adjustments (based on element-level time incrementation) are in effect;
+> however, they are overridden if a fixed number of substeps (NSUBST) or a fixed time-step size (DELTIM)
+> is specified, or if automatic time stepping is disabled (AUTOTS,OFF).
+> — `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:11147-11153`
+
+## 2. Controlling time stepping
+
+Three verified levers:
+
+**(a) Explicit substeps per load step — `NSUBST,initial,maximum,minimum`** (td-17 impact cases):
+
+```
+time,0.1e-4                         ! End time
+nsubst,100,10000,100                ! Initial,max,min number of substeps
+```
+> `Exemples_ANSYS/td-17/impact_rigid.dat:95-96`
+
+The Guide explains the sizing logic for a fast transient:
+
+> The total time (simulation time) represents a slightly larger time than the time needed for the bar to
+> impact the rigid wall; ...
+> The minimum of 100 substeps ensures a smooth response. The maximum of 10000 substeps allows the
+> automatic time-stepping method to cut back the time increment to satisfy the impact constraints.
+> — `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:11170-11177`
+
+**(b) Explicit time increments — `DELTIM,initial,min,max`** (td-12 seismic full transient):
+
+```
+autots,on                  		! Turn on automatic time stepping
+deltim,0.005,0.0005,0.005,off   	! Define time steps (initial, min, max)
+time,14.99						! Define simulation end time
+```
+> `Exemples_ANSYS/td-12/Full_Transient_Analysis1.dat:31-33`
+
+**(c) Automatic time stepping — `AUTOTS,ON`** (td-7 cam-shaft nonlinear transient):
+
+```
+/solu
+
+antype,trans			! Full Transient Analysis
+trnopt,full
+kbc,1					! Stepped Loading
+time,1				
+nlgeom,on				! Turn on Large Deformation Effects
+autots,on				! Automatic time stepping is turned on.
+timint,on				! Turn on time integration effects
+nsub,300,1000,100
+outres,all,-20
+solve
+```
+> `Exemples_ANSYS/td-7/cam_shaft_assembly.dat:437-448`
+
+Note the Guide's caveat (quoted above): `AUTOTS` is overridden if `NSUBST`/`DELTIM` are fixed or `AUTOTS,OFF`.
+
+## 3. Controlling the transient integration
+
+**`TRNOPT` selects the method (FULL vs MSUP), the 7th field selects the time-integration scheme (HHT or Newmark); `TINTP` sets the HHT/Newmark parameter (0 = no damping/central difference, 0.1 = dissipative).**
+
+From the Guide, the three verified integration settings used in the impact study:
+
+> • Full method with the Newmark time-integration scheme and no damping:
+>   TRNOPT,FULL,,,,,NMK
+>   TINTP,0.0
+> • Full method with the Newmark time-integration scheme and damping:
+>   TRNOPT,FULL,,,,,NMK
+>   TINTP,0.1
+> • Full method with the HHT time-integration scheme and damping:
+>   TRNOPT,FULL,,,,,HHT
+>   TINTP,0.1
+> — `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:11155-11165`
+
+td-12 uses `TINTP,0.0` (undamped HHT) together with Rayleigh damping (`ALPHAD`/`BETAD`) instead:
+
+```
+trnopt,full,,,,,hht        			! HHT time integration method
+
+tintp,0.0
+...
+alphad,0.303921	         			! Alpha damping
+betad,0.000185		   				! Beta damping
+```
+> `Exemples_ANSYS/td-12/Full_Transient_Analysis1.dat:28-30, 43-44`
+
+Element-level time-increment control (important when contact status changes rapidly — cf. a fast load switching on):
+
+> The problem uses three separate element-level time-incrementation controls (KEYOPT(7)):
+> • No control (KEYOPT(7) = 0) -- Time incrementation is based on the response frequency.
+> • Contact predictions are changed (KEYOPT (7) = 3) -- Maintains the minimum time/load increment
+>   whenever a contact status change occurs.
+> • Impact constraints are used KEYOPT (7) = 4) -- The time increment is adjusted automatically.
+> The latter two time-incrementation controls (KEYOPT (7) = 3 and KEYOPT (7) = 4) activate time-step size
+> control to capture all contact status changes.
+> — `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:11085-11093`
+
+Load-continuity form between substeps — `KBC,1` stepped vs `KBC,0` ramped (td-24 tire, verified multi-step sequence):
+
+> a five-load-step sequence `time,1`→`solve`, `kbc,0`/`time,2`→`solve`, `time,3`→`solve`, `time,4`→`solve`, `kbc,1`/`time,5`→`solve` with `nsubst` resets (`tire_hsfld242.dat:343-400`)
+> — `okf/topics/multi-step-loading.md:14`
+
+A tabular fast time-varying load driven by a TABLE keyed on TIME (td-7, single transient solve ramps through it):
+
+```
+*DIM,load,TABLE,2,1,1,TIME, 
+! Time values
+load(1,0,1) = 0.   
+load(2,0,1) = 1. 
+! Load values 
+load(1,1,1) = 0.   
+load(2,1,1) = 6.28318530717959 
+
+esel,s,type,,14 			! Select the joint elements where loading is to be applied.
+dj,all,rotz,%load% 		! Apply  rotational loading. 
+```
+> `Exemples_ANSYS/td-7/cam_shaft_assembly.dat:409-418`
+
+## 4. Initial conditions
+
+**`IC,node,Lab,Value,`** sets nodal DOF values (displacements/velocities/accelerations) at the start of the transient. td-17 (initial velocity to all nodes — the canonical dynamic IC):
+
+```
+! Initial conditions
+
+esel,s,type,,1
+nsle
+ic,all,uz,,-227                     ! Initial  velocity to all solid nodes
+nsel,all
+esel,all
+```
+> `Exemples_ANSYS/td-17/impact_elastic.dat:48-53`
+
+The rigid-body variant also IC's the pilot node:
+
+```
+! Initial conditions
+...
+ic,all,uz,,-227                     ! Initial velocity to all rigid body nodes
+nsel,all
+esel,all
+ic,9999,uz,,-227                    ! Initial velocity to pilot node
+```
+> `Exemples_ANSYS/td-17/impact_rigid.dat:78-85`
+
+Thermal IC pattern (td-28 friction stir welding, transient context):
+
+```
+ic,all,temp,25      !Initial condition at nodes,temp 25'C
+```
+> `Exemples_ANSYS/td-28/fsw.dat:260`
+
+The bundle's own topic note confirms the command set: `IC,ALL,TEMP,...` seen in multiple tutorials (e.g. `Ansys-mechanical-apdl-technology-demonstration-guide.txt:13273, 19408`).
+
+## 5. Results output
+
+**(a) What/when to write — `OUTRES,item,freq`** (freq = ALL = every substep, NONE, LAST, or every N-th):
+
+```
+outres,all,none
+outres,nsol,all                     ! Writes nodal solution data for all substeps
+outres,v,all                        ! Writes velocities for all substeps 
+outres,a,all                        ! Writes accelerations for all substeps 
+```
+> `Exemples_ANSYS/td-17/impact_elastic.dat:66-69`
+
+Guide — selective output to keep the .RST manageable (displacement/velocity every substep, stress/plastic strain only at the last):
+
+> The nodal-displacement solution data is written to the results file at every substep, and stresses and
+> plastic strains are written at the last substep only, as follows:
+> OUTRES,NSOL,ALL  
+> OUTRES,STRS,LAST  
+> OUTRES,EPPL,LAST 
+> — `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:11208-11212`
+
+and the sampling variants:
+
+```
+outres,all,all
+```
+> `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:11800`
+
+```
+OUTRES,ALL,-10       ! Saved results at every 60 seconds
+```
+> `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:13307`
+
+```
+OUTRES,ALL,10               ! Save results items at every 10th substep
+```
+> `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt:16001`
+
+td-7 uses a negative frequency (every 20th substep):
+
+```
+outres,all,-20
+```
+> `Exemples_ANSYS/td-7/cam_shaft_assembly.dat:447`
+
+**(b) Post-processing — `/POST26` time-history post with `NSOL`/`PRVAR`/`PLVAR`** (td-17 full block):
+
+```
+/post26                             ! Enter time history post processing
+
+!Settings for reverse video plot
+
+/graphics,power
+...
+numvar,20                           ! Extend the number of  variables to 20
+
+/out
+
+nsol,2,75,u,z,uztop                 !  Axial Displacement of top end
+nsol,3,75,vel,z,vztop               !  Axial velocity of top end
+
+prvar,2,3                           ! Print displacement and velocity versus time-top end
+...
+enersol,6,KENE                      ! Store KINETIC ENERGY
+enersol,7,SENE                      ! Store STRAIN ENERGY DENSITY
+add,8,6,7,,TOTALENE                 ! Store TOTAL ENERGY
+
+prvar,6,7,8                         ! Print energies versus time
+plvar,2,4                           ! Plot axial displacement
+plvar,3,5                           ! Plot axial velocity
+plvar,6,7,8                         ! Plot energies
+```
+> `Exemples_ANSYS/td-17/impact_elastic.dat:75-107`
+
+td-12 shows the support-reaction route (NSOL of reaction force components, then PRVAR/plots in POST26):
+
+```
+/post26
+...
+numvar,31			! Allow sufficient number of variables
+```
+> `Exemples_ANSYS/td-12/Full_Transient_Analysis1.dat:93-103`
+
+## 6. Large-deflection specifics (the "large deflections" part of the question)
+
+`NLGEOM,ON` (alias `NLGEOM,1`) is the switch, required wherever large deflections matter; in this bundle it is set for every large-deformation transient case reviewed:
+
+> `NLGEOM,ON` (alias `NLGEOM,1`) is the APDL switch that enables large-deflection/large-strain (nonlinear geometry) behavior: element stiffness is recomputed from the deformed configuration and includes geometric stiffness effects (SSAT/KG) so it is required wherever rotations, slenderness effects, buckling margins or large strain matter. In the tutorials verified here it is turned on for every large-deformation case reviewed, under static, transient, soil (ANTYPE,SOIL) and forming analyses
+> — `okf/topics/large-displacement-nlgeom.md:9-10`
+
+It is always paired in the sources with material nonlinearity and (for fast loading) explicit transient controls:
+
+> Large-deformation context confirmed alongside NLGEOM: hyperelastic/large-plastic materials (td-38, td-68), contact with NROPT,UNSYM or full NR (td-56, td-61, td-64, td-25, td-42)
+> — `okf/topics/large-displacement-nlgeom.md:39`
+
+## 7. Reference manual pointers (binary PDFs, not page-verified in this bundle)
+
+From the topic files — the manuals that authoritatively cover these commands:
+
+> * [ANSYS Mechanical APDL Basic Analysis Guide](../../Main_documentation_ANSYS/ANSYS_Mechanical_APDL_Basic_Analysis_Guide.pdf) - stepping through the solution, load steps and substeps
+> * [ANSYS Mechanical APDL Structural Analysis Guide](../../Main_documentation_ANSYS/ANSYS_Mechanical_APDL_Structural_Analysis_Guide.pdf) - transient / time-dependent and large-deformation load sequencing
+> * [Ansys Mechanical APDL Command Reference](../../Main_documentation_ANSYS/Ansys_Mechanical_APDL_Command_Reference.pdf) - SOLVE, TIME, KBC, NSUBST, DELTIM, ANTYPE
+> — `okf/topics/multi-step-loading.md:21-24`
+
+## Minimal assembled recipe (all lines above come from the cited files)
+
+```
+/prep7
+! ... model, elements ...
+mp,dens,1,8930          ! density (mandatory for dynamics)
+tb,plas,1,,,biso        ! material nonlinearity if needed
+tbdata,1,400e6
+
+! initial conditions (e.g. initial velocity)
+ic,all,uz,,-227
+
+! fast time-varying load as a TABLE keyed on TIME
+*DIM,load,TABLE,2,1,1,TIME
+load(1,0,1)=0 ; load(2,0,1)=1 ; load(1,1,1)=0 ; load(2,1,1)=...
+dj,all,rotz,%load%      ! or bf/ace/ic as appropriate
+
+/solu
+antype,trans            ! full transient dynamic analysis
+nlgeom,on               ! large deflections
+trnopt,full,,,,,HHT     ! direct full method + HHT (use NMK for Newmark)
+tintp,0.1               ! 0=undamped, 0.1=dissipative
+! (alternatively alphad,.../betad,... for Rayleigh damping)
+kbc,1                   ! stepped load application
+time,1                  ! end time of this load step
+autots,on               ! automatic time stepping
+nsub,300,1000,100       ! initial/max/min substeps  (OR deltim,dt0,dtmin,dtmax)
+outres,all,none
+outres,nsol,all         ! displacements + velocities every substep
+outres,v,all
+outres,strs,last        ! stress only at last substep (saves .RST)
+solve
+finish
+
+/post26
+nsol,2,node,u,x
+nsol,3,node,vel,x,vx
+prvar,2,3
+plvar,2,3
+```

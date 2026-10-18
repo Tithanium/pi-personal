@@ -1,0 +1,157 @@
+I have all the evidence needed. Here is the complete payload:
+
+---
+
+# FKN — Normal Contact Stiffness Factor (Real Constant) in ANSYS Mechanical APDL
+
+## 1. Definition and role
+
+`FKN` is the **normal penalty/contact stiffness factor** — real constant #3 on the contact surface element (`CONTA172`, `CONTA174`, `CONTA175`, `CONTA177`). It is the **3rd item** in the `R` / `RMORE` / `RMODIF` command for a contact real constant set:
+
+`ANSYS_Mechanical_APDL_Element_Reference.txt:32853`
+```
+Table 7.172.1: CONTA172 Real Constants
+...
+Normal penalty stiffness factor [a][b][c][d]     FKN    3
+```
+
+`ANSYS_Mechanical_APDL_Contact_Technology_Guide.txt:2127`
+```
+• FKN (p. 49) defines a normal contact stiffness factor. [1] [2]
+```
+
+Used with:
+- **Penalty method** (`KEYOPT(2)=1`) — FKN and FKT always.
+- **Augmented Lagrange** (`KEYOPT(2)=0`, the default algorithm) — iterative series of penalty methods; FKN is a factor, penetration is additionally controlled by `FTOLN`.
+- **Lagrange multiplier methods** (`KEYOPT(2)=3,4`) — FKN is largely ignored; chattering parameters `FTOLN` and `TNOP` are used instead.
+
+`ANSYS_Mechanical_APDL_Contact_Technology_Guide.txt:3064-3068`
+```
+The penalty method uses a contact spring to establish a relationship between the two
+contact surfaces. The spring stiffness is called the contact stiffness. This method uses
+the following real constants: FKN and FKT for all values of KEYOPT(10), plus FTOLN
+and SLTO if KEYOPT(10) = 0 or 2.
+```
+
+`ANSYS_Mechanical_APDL_Contact_Technology_Guide.txt:3110-3112`
+```
+In general, normal contact stiffness (FKN) has very little influence on the contact
+results when a Lagrange multiplier method is used. You should not overwrite the
+default FKN in most cases.
+```
+
+## 2. Default value
+
+`ANSYS_Mechanical_APDL_Contact_Technology_Guide.txt:3152-3156` (Section **3.9.4.2 Using FKN and FTOLN**, p. 50)
+```
+For certain contact problems, you may choose to use the real constant FKN to define a
+normal contact stiffness factor. The usual factor range is from 0.1 - 10.0, with a
+default of 1.0. The default value should work in most cases. You can also define an
+absolute normal contact stiffness by specifying a negative value for FKN.
+```
+
+### Default for CONTA172 specifically (depends on contact behavior)
+
+`ANSYS_Mechanical_APDL_Contact_Technology_Guide.txt:2490-2493`
+```
+1. FKN = 10 for bonded. For all other, FKN = 1.0, but if bonded and other contact
+   behavior exists, FKN = 1 for all.
+```
+
+So, **FKN is not a single universal number — the default is:**
+- **FKN = 10** for bonded contact pairs (`CONTA172`/`CONTA174`/`CONTA175`/`CONTA177` with `KEYOPT(12)=5`).
+- **FKN = 1.0** for all other contact behavior (standard, no-separation, frictional, etc.).
+- If a model has both bonded *and* other contact behavior, ANSYS internally sets **FKN = 1 for all pairs**.
+
+### Default absolute stiffness (when no factor is supplied)
+
+`ANSYS_Mechanical_APDL_Element_Reference.txt:39655-39658` (CONTA178, Section 9.2.5, p. 643)
+```
+The third contact algorithm is the augmented Lagrange method, which is basically the
+penalty method with additional penetration control. This method requires contact normal
+stiffness FKN, maximum allowable penetration TOLN, and maximum allowable slip SLTOL.
+... Mechanical APDL provides a default normal contact stiffness FKN which is based on
+the Young's modulus E and the size of the underlying elements. If Young's modulus E
+is not found, E = 1x109 is assumed.
+```
+
+`ANSYS_Mechanical_APDL_Contact_Technology_Guide.txt:11413-11416` (CONTA178, p. 240)
+```
+The program provides a default normal contact stiffness FKN, which is based on
+Young's modulus E and the size of the underlying elements. FKN and FKS are factors.
+If you want to import absolute values for FKN and FKS, use negative values.
+```
+
+## 3. Positive vs. negative convention
+
+`ANSYS_Mechanical_APDL_Contact_Technology_Guide.txt:2509-2512` (Section 3.9.1.1, p. 42)
+```
+For the real constants FKN, FTOLN, PINB, PZER, CZER, FKOP, FKT, SLTO, TNOP, FDMN,
+and FDMT, you can specify either a positive or negative value. The program interprets
+a positive value as a scaling factor and interprets a negative value as the absolute
+value.
+```
+
+## 4. Units
+
+`ANSYS_Mechanical_APDL_Contact_Technology_Guide.txt:3287-3292`
+```
+• Generally, the contact stiffness, FKN and FKT, has units of FORCE/LENGTH3.
+  However, for contact force-based models the contact stiffness has units
+  FORCE/LENGTH. This applies to CONTA175 with KEYOPT(3) = 0 and CONTA177 with
+  KEYOPT(3) = 0 or 4. In addition, the absolute normal contact stiffness (that is, a
+  negative value input for FKN) can have units of FORCE/LENGTH under some
+  circumstances.
+```
+
+`ANSYS_Mechanical_APDL_Element_Reference.txt:32555-32557` (KEYOPT(3) alternate, CONTA172, p. 542)
+```
+Units of normal contact stiffness:
+0 -- FORCE/LENGTH3 (default).
+1 -- FORCE/LENGTH. This option is valid only when a penalty-based algorithm is used
+   (KEYOPT(2) = 0 or 1) and the absolute normal contact stiffness value is explicitly
+   specified (that is, a negative value input for real constant FKN).
+```
+
+For **CONTA178 (node-to-node)**, `FKN` is the 1st real constant and its default is based on `E` of the underlying element and element size; `FKS` defaults to `MU × FKN`. (`ANSYS_Mechanical_APDL_Element_Reference.txt:39666-39668`.)
+
+## 5. How to define / override
+
+`ANSYS_Mechanical_APDL_Contact_Technology_Guide.txt:2563-2568`
+```
+For example, to specify your own normal contact stiffness, FKN, you would issue a
+command similar to the following:
+RMODIF,NSET,3,%CNREAL3%      ! NSET is the real constant set ID associated with
+                              ! the contact pair
+```
+
+Tabular input is allowed (FKN as a function of TIME, X/Y/Z, TEMP, PRESSURE, GAP, NODE). The user subroutine `USERCNPROP.F` can also be used by assigning `%_CNPROP%` as the real constant value.
+
+## 6. Interaction with `KEYOPT(10)` (auto stiffness update)
+
+`ANSYS_Mechanical_APDL_Contact_Technology_Guide.txt:3303-3315`
+```
+(by user-specified FKN or FKT values). KEYOPT(10) governs how the normal and
+tangential contact stiffness ...
+• KEYOPT(10) = 1: the contact stiffness is updated at each load step if FKN or FKT
+  is redefined by ...
+```
+The default `KEYOPT(10)=0` or `2` is what ANSYS recommends so the program can update stiffness automatically at each iteration based on the current stress of the underlying elements and `FTOLN`.
+
+## 7. Practical example from the showcase
+
+`ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt:23183`
+```
+rmodif,100,3,1               ! Define FKN for real ID 100
+```
+
+`Ansys-mechanical-apdl-technology-demonstration-guide.txt:15493-15495`
+```
+But for the higher values of FKN (1 to 10), the variation in cumulative iterations for
+the surface-projection-based method is much less compared to the other contact
+detection methods. FKN = 1 is [recommended] ...
+```
+
+## 8. Summary answer (one line)
+
+**`FKN` is the 3rd real constant on the contact element (`CONTA172/174/175/177`) — the normal penalty contact stiffness *factor*. Default = 1.0 for general contact, 10 for bonded contact (if no other contact behavior is present). A positive value is a scaling factor applied to a program-computed reference stiffness; a negative value specifies an absolute stiffness. Usual recommended range: 0.1 – 10.0. Units: FORCE/LENGTH³ (or FORCE/LENGTH for force-based models / CONTA178 / with KEYOPT(3)=1).**

@@ -1,0 +1,150 @@
+## Nonlinear Transient Dynamic Analysis Setup in ANSYS APDL
+
+Based on corpus exploration, nonlinear transient dynamic analysis in ANSYS Mechanical APDL is configured through a specific sequence of solution control commands. Below is the comprehensive setup pattern:
+
+---
+
+### Core Analysis Setup Sequence
+
+| Command | Purpose | Usage Example |
+|---------|---------|---------------|
+| `ANTYPE` | Analysis type — transient (dynamic) | `ANTYPE,TRANS` or `ANTYPE,4` |
+| `NLGEOM` | Large-deflection / geometric nonlinearity | `NLGEOM,ON` or `NLGEOM,1` |
+| `TRNOPT` | Transient options + time-integration algorithm | `TRNOPT,FULL,,,,,HHT` |
+| `TINTP` | Numerical damping / amplitude decay factor | `TINTP,0.1` / `TINTP,0.0` / `TINTP,0.15` |
+| `TIMINT` | Time-integration effects activation | `TIMINT,ON` / `TIMINT,OFF,STRUC` |
+| `KBC` | Load ramp type within step | `KBC,1` (stepped) / `KBC,0` (ramped) |
+| `AUTOTS` | Automatic time-stepping control | `AUTOTS,ON` / `AUTOTS,OFF` |
+| `DELTIM` | Time-increment size (initial, min, max) | `DELTIM,0.005,0.0005,0.005` |
+| `NSUBST` | Substeps count (initial, max, min) | `NSUBST,100,10000,100` |
+| `TIME` | Total analysis duration (end time) | `TIME,10` / `TIME,14.99` / `TIME,30` |
+| `OUTRES` | Results file output control | `OUTRES,ALL,ALL` / `OUTRES,NSOL,ALL` |
+| `ALPHAD` / `BETAD` | Rayleigh mass/proportional damping | `ALPHAD,0.303921` , `BETAD,0.000185` |
+| `STABILIZE` | Stabilization damping control | `STABILIZE,OFF` |
+| `SOLVE` | Execute solution | `SOLVE` |
+
+---
+
+### Multi-step Transient Loading Pattern
+
+Multiple sequential `SOLVE` operations advance the solution step-by-step through a load history, where each SOLVE advances to a new TIME value:
+
+```apdl
+/solu
+ANTYPE,TRANS                 ! Transient dynamic analysis
+NLGEOM,ON                    ! Include large-deflection effects
+TRNOPT,FULL,,,,,HHT          ! HHT time-integration method
+TINTP,0.1                    ! Numerical damping (amplitude decay)
+AUTOTS,ON                    ! Automatic time-stepping
+DELTIM,0.005,0.0005,0.005,OFF
+TIME,14.99                   ! Define end time
+TIMINT,ON                    ! Turn on time-integration effects
+OUTRES,ALL,ALL               ! Output results at all substeps
+
+! Damping
+ALPHAD,0.303921              ! Mass-proportional damping
+BETAD,0.000185               ! Stiffness-proportional damping
+
+ACEL,%SupportAcel%           ! Acceleration BC (time-history input)
+SOLVE
+```
+
+With multi-step sequential loading (td-12 Full_Transient_Analysis):
+```apdl
+! First load step (static)
+TIMINT,OFF
+TIME,1
+SOLVE
+
+! Subsequent dynamic load steps
+TIMINT,ON
+KBC,1
+NSUBST,100,1000,10
+TIME,5
+SOLVE
+```
+
+---
+
+### Time-Step Control Options
+
+- **Automatic stepping** (`AUTOTS,ON`): Preferred for robustness; the program adjusts time increment based on convergence.
+- **Fixed stepping** (`AUTOTS,OFF` + `DELTIM,init,min,max`): Used when specific time points must be captured (e.g., `DELTIM,0.1,0.1,0.1`).
+- **Substep count** (`NSUBST`): Alternative control via number of substeps when automatic stepping is disabled.
+- **Time increment** (`DELTIM`): Can be combined with `AUTOTS` or used alone for fixed increments.
+- Note: `DELTIM` is overridden by a fixed number of substeps (`NSUBST`) or a fixed time-step size when both are specified.
+
+---
+
+### Nonlinear Contact & Convergence Controls
+
+| Command | Function | Example |
+|---------|----------|---------|
+| `LNSRCH` | Line search for NR contact convergence | `LNSRCH,ON` |
+| `NROPT` | Newton-Raphson matrix symmetry option | `NROPT,UNSYM` |
+| `CNVTOL` | Convergence tolerances (force, displacement, energy) | `CNVTOL,F` / `CNVTOL,HDSP` |
+| `CUTCONTROL` | Time-step cutback criterion | `CUTCONTROL,PLSLIMIT,0.15` |
+| `MIDTOL` | Midpoint tolerance for large increments | `MIDTOL,ON,1.e6` |
+| `RESCONTROL` | Restart file management | `RESCONTROL,,NONE` |
+| `CNTR` | Contact status print control | `CNTR,PRINT,1` |
+
+---
+
+### Loading Application (Transient / Time-Varying)
+
+- **`ACEL`** — Acceleration boundary condition (supports table/time-history input): `ACEL,%_acelx%,%_acely%,%_acelz%`
+- **`D`** — Displacement BC: `D,1026,UY,-50`
+- **`DJ`** — Joint displacement: `DJ,ALL,UX,%_load%`
+- **`BF`** — Body force: `BF,1,TEMP,20`
+- **`IC`** — Initial conditions (e.g., velocity): `IC,ALL,UZ,-227`
+- **`TB`** / Table definitions for time-varying load parameters
+
+---
+
+### Results Output & Post-Processing
+
+- **`OUTRES`** — Control written results (all items, nodal solution, element solution, at specific substep intervals):
+  - `OUTRES,ALL,ALL` — all results at all substeps
+  - `OUTRES,NSOL,ALL` — nodal solution data only
+  - `OUTRES,ALL,-10` — saved every 10th substep
+  - `OUTRES,ALL,none` — minimal (no file write)
+- **`NSOL`** — Define nodal solution items for time-history retrieval
+- **`PLNSOL`**, **`PLVAR`** — Plot displacement/stress/energy vs time
+- **`PLETAB`**, **`PLEPL`** — Table-based plots of contact stress
+- **`ENERSOL`** — Extract energy history (kinetic, strain, total)
+- **`RFORCE`** — Reaction force extraction
+- **`*GET`** — Extreme value retrieval (max/min over time)
+
+---
+
+### Example Files Demonstrating This Pattern
+
+| File | Configuration |
+|------|---------------|
+| `td-12/Full_Transient_Analysis1.dat` | Full transient, HHT, `TINTP,0.0`, fixed `DELTIM,0.005`, `AUTOTS,ON`, `ALPHAD`/`BETAD` damping, `TIMINT,ON`, multi-direction acceleration input |
+| `td-12/Full_Transient_Analysis2.dat` | 3-direction sequential transient loop with SRSS combination |
+| `td-42/wirecrimp.dat` | Transient `ANTYPE,4`, `NLGEOM,ON`, general contact, `KBC,1`, `TRNOPT,FULL,HHT`, `AUTOTS,ON`, `DELTIM,1e-07,1e-11,1e-005`, `TIMINT,ON`, `STABILIZE,OFF` |
+| `td-19/DiggerArm-Flexible.dat` | Multi-load-step transient (3×10 s), `NLGEOM,ON`, `KBC,1`, fixed `DELTIM,0.2,0.2,0.2`, `TIMINT,ON` per solve |
+| `td-17/impact_elastic.dat` | Elastic impact transient, `NLGEOM,ON`, `TRNOPT,FULL,HHT`, `TINTP,0.1`, `NSUBST,100,10000,100` |
+| `td-24/tire_hsfld242.dat` | Transient with hydrostatic fluid, `NLGEOM,ON`, `HHT`, `TINTP,0.15`, `TIMINT` toggled per load step, `MIDTOL` |
+| `td-7/cam_shaft_assembly.dat` | Full transient cam-shaft, `NLGEOM,ON`, `AUTOTS,ON`, `TIMINT,ON`, `NSUBST,300,1000,100` |
+
+---
+
+### Key Observations
+
+1. **NLGEOM + TRANS is standard**: Large-deflection effects (`NLGEOM,ON`) are consistently activated alongside transient analysis (`ANTYPE,TRANS`/`ANTYPE,4`) in all verified nonlinear dynamic cases.
+
+2. **HHT is the default transient integrator**: `TRNOPT,FULL,,,,,HHT` is the predominant time-integration specification, always paired with a `TINTP` damping value (0.0–0.15 range).
+
+3. **TIMINT controls structural dynamics**: Time-integration effects are explicitly toggled (`TIMINT,ON`) in purely dynamic steps and can be disabled for quasi-static substeps (`TIMINT,OFF,STRUC`), enabling hybrid static-dynamic loading sequences.
+
+4. **KBC defines load ramping within a step**: Stepped (`KBC,1`) vs. ramped (`KBC,0`) application of boundary conditions is specified per load step, commonly `KBC,1` for instantaneous acceleration/impact loading.
+
+5. **Time control is flexible**: Both automatic (`AUTOTS,ON`) and fixed (`DELTIM`/`NSUBST` + `AUTOTS,OFF`) time-stepping schemes are used; fixed stepping is preferred when specific time points must be resolved, automatic stepping for general robustness.
+
+6. **Damping is optional but common**: Rayleigh damping (`ALPHAD`/`BETAD`) is specified in full transient analyses; `TINTP` provides algorithmic (HHT) numerical damping for high-frequency noise suppression.
+
+7. **Multi-step sequential loading**: Load histories are built from multiple SOLVE operations, each advancing to the next TIME, with per-step controls (KBC, DELTIM, TIMINT, NSUBST) tailored to the loading phase (static vs. dynamic).
+
+8. **Convergence aids for contact nonlinearities**: Line search (`LNSRCH,ON`), unsymmetric NR (`NROPT,UNSYM`), and cutback control (`CUTCONTROL`) are included for problems with significant contact interactions under large deformation.

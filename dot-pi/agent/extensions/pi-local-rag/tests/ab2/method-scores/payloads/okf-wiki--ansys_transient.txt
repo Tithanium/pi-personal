@@ -1,0 +1,131 @@
+I now have all the verified evidence needed to answer every sub-ask. Composing the payload.
+
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\okf (index.md 2026-10-17, log.md 2026-10-17)
+
+## Analysis type command
+
+For a **nonlinear full transient dynamic analysis** you switch the solution to transient and select the *full* transient method with `NLGEOM,ON` for large deflections. The canonical command block, verified verbatim in two nonlinear-transient tutorials, is:
+
+- td-7 (nonlinear transient cam shaft, large deflection) — `Exemples_ANSYS/td-7/cam_shaft_assembly.dat:438-446`:
+  ```
+  antype,trans        ! Full Transient Analysis
+  trnopt,full
+  kbc,1               ! Stepped Loading
+  time,1
+  nlgeom,on           ! Turn on Large Deformation Effects
+  autots,on           ! Automatic time stepping is turned on.
+  timint,on           ! Turn on time integration effects
+  nsub,300,1000,100
+  outres,all,-20
+  solve
+  ```
+- td-17 (nonlinear elastoplastic impact, large deflection, HHT) — `Exemples_ANSYS/td-17/impact_plastic.dat` (solu block):
+  ```
+  antype,trans                        ! Perform a transient analysis
+  nlgeom,on                           ! Turn on large deflection
+  trnopt,full, , , , ,HHT             ! Full method with HHT algorithm
+  tintp,0.1                           ! Damping value
+  time,80e-6                          ! End time
+  nsub,100,10000,100                  ! Initial,max,min number of substeps
+  outres,all,all                      ! Writes all solution data for all substeps
+  solve
+  ```
+- td-17 rigid variant uses the same form with the numeric alias `antype,4` confirmed for transient in td-42 — `Exemples_ANSYS/td-42/wirecrimp.dat:113`: `antype,4   ! transient analysis`, with `nlgeom,on` (line 114), `kbc,1` (line 115), `trnopt,full,,,,,hht` (line 116), `tintp,0.1` (line 117), `outres,all,-10` (line 120), `autots,on` (line 124), `deltim,1e-007,1e-11,1e-005` (line 125), `time,3.35e-4` (line 127).
+
+Key points:
+- `ANTYPE,TRANS` (alias `ANTYPE,4`) selects the transient analysis type.
+- `TRNOPT,FULL` selects the **full (direct) transient integration method** as opposed to reduced/mode-superposition; all three nonlinear-dynamics examples in this library use `TRNOPT,FULL`.
+- The **large-deflection switch is `NLGEOM,ON`** (alias `NLGEOM,1`) — see topic `topics/large-displacement-nlgeom.md`: "`NLGEOM,ON` (alias `NLGEOM,1`) is the APDL switch that enables large-deflection/large-strain (nonlinear geometry) behavior". It is turned on in both td-7 and td-17 and accompanies contact/large-strain materials.
+
+## Time-stepping control
+
+Two verified mechanisms for controlling the step schedule (topic `topics/multi-step-loading.md`):
+
+1. **Automatic time stepping** — `AUTOTS,ON` plus either an incremental `DELTIM` or a substep-count `NSUBST`:
+   - td-12 `Full_Transient_Analysis1.dat` (solution controls):
+     ```
+     antype,trans
+     kbc,1
+     trnopt,full,,,,,hht
+     tintp,0.0
+     autots,on
+     deltim,0.005,0.0005,0.005,off    ! Define time steps (initial, min, max)
+     time,14.99
+     ```
+     So `DELTIM, initial, min, max` with `AUTOTS,ON` bounds the adaptive step.
+   - td-7 / td-17 / td-42 use `NSUBST, initial, max, min` instead of `DELTIM` (td-7 `nsub,300,1000,100`; td-17 `nsub,100,10000,100`; td-42 `autots,on` + `deltim,1e-007,1e-11,1e-005`).
+   - `TIME, value` sets the end time of the (single) load step (td-12 `time,14.99`; td-17 `time,80e-6`; td-7 `time,1`).
+   - `KBC,1` applies loads in a **stepped** fashion between substeps (vs `KBC,0` ramped) — confirmed in td-12, td-7, td-42; topic multi-step-loading: "`KBC,1` applies loads in a stepped fashion between substeps, `KBC,0` ramps them".
+   - `TIMINT,ON` (td-7 line 444, "Turn on time integration effects") explicitly turns on time integration.
+
+2. **Multi-load-step historic loading** — a sequence of `TIME`/`SOLVE` blocks stacks a load history (topic multi-step-loading, td-24): "`each SOLVE advances the solution to a TIME value, and a sequence of TIME/.../SOLVE blocks stacks a historic load sequence`". For a fast time-varying load you can also drive the whole thing from a **time table** loaded via a `*DIM,...,TABLE,...,TIME` curve (td-7 `cam_shaft_assembly.dat` tabular load applied with `dj,all,rotz,%load%`; td-12 `*DIM,load,TABLE,2,1,1,TIME`).
+
+   `LSWRITE`/`LSSOLVE` (load-step files) were **not** observed in any verified example — topic multi-step-loading notes they are "not verified" in this library.
+
+## Transient integration control
+
+- **HHT (Hilbert–Hughes–Taylor) time integration** is the standard choice for these fast/impact dynamic problems and is selected as the last argument of `TRNOPT`:
+  - td-17 `trnopt,full, , , , ,HHT` (impact_plastic.dat / impact_elastic.dat / impact_rigid.dat).
+  - td-12 `trnopt,full,,,,,hht` (Full_Transient_Analysis1.dat).
+  - td-42 `trnopt,full,,,,,hht`.
+  - td-7 uses plain `trnopt,full` (no explicit HHT) but turns on integration separately with `timint,on` — `cam_shaft_assembly.dat:439` and `:444`.
+- **Numerical (integration) damping** via `TINTP, value`:
+  - td-17 `tintp,0.1  ! Damping value` (impact_plastic.dat).
+  - td-42 `tintp,0.1  ! Numerical Damping` (wirecrimp.dat:117).
+  - td-12 sets `tintp,0.0` (no numerical damping) — Full_Transient_Analysis1.dat.
+- **Physical (Rayleigh-type) damping** for the linear BM3 case is set separately with `ALPHAD`/`BETAD` (td-12 Full_Transient_Analysis1.dat):
+  ```
+  alphad,0.303921          ! Alpha damping
+  betad,0.000185           ! Beta damping
+  ```
+  (Not present in the nonlinear td-7/td-17 examples, which rely on `TINTP`.)
+- **Restart handling**: `RESC,,NONE` ("Do not keep any restart files") in td-12 Full_Transient_Analysis1.dat.
+
+## Initial conditions
+
+Initial velocities are set with `IC` on selected nodes (the `IC,NODE,Lab,Value` form where the 3rd field blank selects displacement and a non-zero 4th value in these examples is velocity):
+
+- td-17 impact (initial velocity to all solid nodes) — `Exemples_ANSYS/td-17/impact_elastic.dat:52`, `impact_plastic.dat:59`:
+  ```
+  esel,s,type,,1
+  nsle
+  ic,all,uz,,-227          ! Initial  velocity to all solid nodes
+  nsel,all
+  esel,all
+  ```
+- td-17 rigid variant also seeds the pilot node — `impact_rigid.dat:82,85`:
+  ```
+  ic,all,uz,,-227          ! Initial velocity to all rigid body nodes
+  ic,9999,uz,,-227         ! Initial velocity to pilot node
+  ```
+
+(Displacement-type ICs are not exercised in the verified dynamic examples; the demonstrated use is an initial velocity via `IC`.)
+
+## Results output / saving
+
+Two layers of result control are used:
+
+1. **`OUTRES` — control what is written to the results file during the solve**:
+   - td-17: `outres,all,all` (write everything, every substep) — impact_plastic.dat; and the more selective td-12-style granular form in impact_elastic.dat:
+     ```
+     outres,all,none
+     outres,nsol,all        ! Writes nodal solution data for all substeps
+     outres,v,all           ! Writes velocities for all substeps
+     outres,a,all           ! Writes accelerations for all substeps
+     ```
+   - td-12: `outres,all,all` (with commented `!outres,nsol,all` / `!outres,rsol,all` variants) — Full_Transient_Analysis1.dat.
+   - td-7: `outres,all,-20` (write at most every 20th substep) — cam_shaft_assembly.dat:446.
+   - td-42: `outres,all,-10` — wirecrimp.dat:120.
+   - Also allow enough sets in the results file: td-12 `/config,nres,15000  ! Allow sufficient number of sets on the results file`.
+
+2. **`/POST26` time-history post-processing to read results back**:
+   - Define history variables with `NSOL`: td-17 `impact_elastic.dat` — `nsol,2,75,u,z,uztop` and `nsol,3,75,vel,z,vztop`, then `prvar,2,3  ! Print displacement and velocity versus time`.
+   - td-12 reaction/acceleration: `nsol,2,4,ACC,X,AX4r` etc., `rforce,2,139,f,x,FX1` (reaction forces), `numvar,31` to raise the variable limit.
+   - Extract scalars with `*GET`/`*VGET`:
+     - td-17 `*get,max_seqv,plnsol,0,max` (peak von Mises); `*get,ZDisplacement,vari,4,extrem,vmin`.
+     - td-12: `*get,FX1,vari,2,extrem,vmax` / `vmin` for reaction extremes; `VGET,tim(1),1` then a `*do`/`*enddo` loop over `nstep` to pull the full time vector, with `plvar` to plot — Full_Transient_Analysis1.dat.
+   - td-7 uses `/POST1` `set` + `plnsol,u,sum` / `plnsol,s,1` / `plnsol,s,3` at selected substeps (`set,,,,,,,2`, `set,,,,,,,10`, …) and `set,last` for the final step — cam_shaft_assembly.dat (post-processing block).
+
+## Conflicts
+
+No substantive conflicts found. One labeling nuance worth flagging: the `NSUB`/`NSUBST, n1, n2, n3` comment in the tutorials reads "Initial,max,min number of substeps" (`impact_plastic.dat`, `impact_elastic.dat`, `impact_rigid.dat`), i.e. the middle field is the **maximum** and the last field the **minimum**, while `DELTIM` in td-12 is commented "initial, min, max". These are two different commands (`NSUBST` counts substeps; `DELTIM` sets the time increment) and the tutorials comment them consistently; treat each command's documented argument order as authoritative and note that `NSUBST`'s field order (init, max, min) differs from `DELTIM`'s (init, min, max) as annotated in the sources.

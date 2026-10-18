@@ -1,0 +1,310 @@
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\okf (index.md 2026-10-17, log.md 2026-10-17)
+
+## Setup: surface-to-surface contact pair between two bodies
+
+Element pair + the two `ESURF` commands (contact on one body's surface, target on the other's, shared real constant ID). Verified from td-7 (cam-shaft assembly, `cam_shaft_assembly.dat`) — the cleanest "two-flexible-body" pattern in the bundle:
+
+```
+/com Contact Pair 1: Surface to surface contact pair between cam & valve ball (real ID 3).
+/com CONTACT174 (element type 3) & TARGET170 (element type 4) are used in this contact pair.
+
+et,3,CONTA174			! Define element type 3 = CONTACT174 
+et,4,TARGE170			! Define element type 4 = TARGET170 
+r,3
+r,4
+
+! Settings for CONTACT174 element (element type 3)
+keyopt,3,2,0		! Select penalty algorithm
+keyopt,3,4,3		! Location of contact detection point is on gauss points
+keyopt,3,7,0		! No predictions for contact time/load.
+keyopt,3,9,0		! Include initial penetration/gap
+keyopt,3,10,2		! Adjust contact stiffness each NR iteration
+keyopt,3,12,0		! Standard contact pair
+
+! Settings for TARGET170 element (element type 4)
+keyopt,4,1,0		! Lower order element
+keyopt,4,2,1		! User specified boundary conditions
+
+cmsel,s,valve.cnt		! Select nodes of the valve at contact region
+type,3			! Select element type 3  
+real,3  			! Select real ID = 3
+esln				! Select elements attached to already selected nodes
+esurf 			! Generate contact elements overlaid on the free faces of selected elements
+allsel,all  
+cmsel,s,cam.tgt		! Select nodes of the cam at contact region 
+esln				! Select elements attached to already selected nodes	
+type,4			! Select element type 4    
+real,3			! Share same Real ID =3, in order to make contact pair between cam & valve.  
+esurf				! Generate target elements overlaid on the free faces of selected elements.   
+```
+> source: `Exemples_ANSYS/td-7/cam_shaft_assembly.dat` (contact-pair 1 block; lines 27–66 in that file)
+
+Element pair by dimension — from `okf/topics/contact-management.md`:
+
+> Contact management in APDL is centred on the CONTA/TARGE element family: in the tutorials verified here the 2D elements CONTA171/CONTA172 pair with TARGE169, the 3D surface elements CONTA174 pair with TARGE170, and the specialised CONTA175 (point/node-to-surface) and CONTA177 (edge/beam-to-beam) elements also appear (td-8, td-51).
+> source: `okf/topics/contact-management.md`, Overview paragraph (generated 2026-09-21)
+
+So: **3-D surface-to-surface ⇒ CONTA174 + TARGE170**; **2-D surface-to-surface ⇒ CONTA171/172 + TARGE169** (td-3 o-ring uses `et,6,CONTA172`/`et,7,TARGE169` per `okf/topics/contact-management.md` td-3 bullet).
+
+Bonded (always-in-contact) alternative, from td-56 (`threaded_connection.dat`):
+```
+keyopt,etmax+2,12,5    ! Bonded (always) — used on a rigid-to-flexible redundant pair
+```
+and from td-7 contact-pair 2 (CONTA175/TARGE170, MPC bonded):
+```
+keyopt,5,2,2		! Select MPC algorithm    
+keyopt,5,12,5		! Bonded (always) contact pair 
+```
+> source: `Exemples_ANSYS/td-56/threaded_connection.dat` lines 7263–7265; `Exemples_ANSYS/td-7/cam_shaft_assembly.dat` lines 88–91
+
+General-contact auto-generation (`GCGEN`) for many-body assemblies, td-42 (`wirecrimp.dat`):
+```
+gcgen,,20,1,             !Automatically generates the conta174 on exterior faces & conta177 on  feature edges
+```
+> source: `Exemples_ANSYS/td-42/wirecrimp.dat`, Contact modelling by general contact method block
+
+## Algorithm choice: penalty vs augmented Lagrangian vs Lagrange multiplier (and MPC), and tradeoffs
+
+The algorithm is selected with **`KEYOPT(2)` on the CONTA element** (values observed in the bundle):
+
+> keyopt,3,2,0	    ! Select penalty algorithm  (td-7 cam-valve, 3-D S2S)
+> keyopt,5,2,2	    ! Select MPC algorithm     (td-7, node-to-surface bonded)
+> keyopt,6,2,3	    ! Lagrange multiplier on contact normal and penalty on tangent  (td-3 oring, 2-D S2S)
+> source: `Exemples_ANSYS/td-7/cam_shaft_assembly.dat` line 33 / line 88; `Exemples_ANSYS/td-3/oring.dat` lines 14–18
+
+Augmented Lagrangian (the default for most frictional S2S pairs) with the rationale the bundle's example text gives — from the Brake Squeal chapter (`Ansys-mechanical-apdl-technology-demonstration-guide.txt`, §10.3.2, txt line 4991):
+
+> The augmented Lagrange algorithm is used for the frictional contact pairs, as the pressure and frictional stresses are augmented during equilibrium iterations in such a way that the penetration is reduced gradually. The augmented Lagrange algorithm also requires fewer computational resources than the standard Lagrange multiplier algorithm, which normally requires additional iterations to stabilize the contact conditions. The augmented Lagrange is well suited for modeling general frictional contact, such as the contact between the brake pad and disc defined in this example.
+>
+> An internal multipoint constraint (MPC) contact algorithm is used for bonded contact because it ties contact and target surface together efficiently for solid-solid assembly. The MPC algorithm builds equations internally based on the contact kinematics and does not require the degrees of freedom of the contact surface nodes, reducing the wave front size of the equation solver.
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` lines 4991–4998
+
+Default behavior (from the Metal-Bar-Impact chapter, §20.3, txt line 11060):
+
+> The CONTA174 elements have the following settings:
+> • Augmented Lagrangian formulation (KEYOPT(2) = 0, the default behavior)
+> • Location of the contact-detection point on the nodal point-normal to target surface is activated (KEYOPT(4) = 2).
+> • Contact stiffness is updated at each iteration (KEYOPT(10) = 2).
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` lines 11059–11063
+
+Energy-conservation caveat on the Lagrange multiplier (impact chapter, txt line 11264–11267):
+
+> Precise satisfaction of impact constraints is necessary to conserve energy and obtain the same rebound velocity as the initial velocity, as evidenced by a comparison of the results for impact constraints (KEYOPT(7) = 4) with augmented Lagrangian contact (KEYOPT(2) = 0), and Lagrange multiplier contact (KEYOPT(2) = 4).
+> Note — Lagrange multiplier contact for rigid bodies is generally not recommended due to the possibility of overconstraints.
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` lines 11260–11267
+
+Same caveat in the R2026 Showcase version (§17.7.3, txt line 12106):
+
+> Using impact constraints (KEYOPT(7) = 4) ensures energy conservation implicitly at the contact interface, preventing excitation of higher modes. Exact energy conservation is possible only when the impact constraints are satisfied exactly. When using the augmented Lagrangian or penalty-contact options (KEYOPT(2) = 0 or 1), a slight violation of constraints exists, leading to a small loss of energy.
+> source: `Exemples_ANSYS/ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt` lines 12106–12111
+
+MPC vs penalty/AugLag for bonded contact under cyclic symmetry (impeller chapter, txt line 8833):
+
+> The pure penalty contact algorithm is used for bonded contact. Because MPC-based bonded contact can create overconstraint along the edge of the cyclic sectors (due to the internally generated constraint equations), the pure penalty or augmented Lagrangian penalty methods are preferred for bonded contact when used in conjunction with cyclic symmetry application.
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` lines 8830–8835
+
+Wear-simulation recommendation (wear chapter, txt line 21756):
+
+> • Use one of the following contact algorithms: augmented Lagrangian or penalty function (KEYOPT(2) = 0 or 1). Modeling wear with the pure Lagrangian contact algorithm can result in convergence problems and is not recommended.
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` lines 21756–21759
+
+Bolt-thread MPC method settings (bolt-thread chapter, txt line 20285):
+
+> In this method, MPC bonded contact behavior is defined between the smooth cylindrical bolt surface and the smooth base plate. There is no thread behavior defined. To define MPC contact, the following contact elements KEYOPT settings are used:
+> KEYOPT(2) = 2 - MPC algorithm
+> KEYOPT(4) = 2 - Nodal contact detection
+> KEYOPT(12) = 5 - Always bonded behavior
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` lines 20282–20286
+
+## Contact stiffness control (FKN / FKT / KEYOPT(10) / KEYOPT(4))
+
+Real-constant FKN (= normal stiffness factor) + ICONT + PINB + CNOF + FKT (tangential stiffness factor) block, as written by Workbench in td-56 (`threaded_connection.dat`):
+
+```
+keyo,cid,10,0              ! adjust contact stiffness each NR iteration (from Program Controlled setting)
+keyo,cid,12,0              ! standard contact
+mp,mu,cid,5.e-002   ! unitless
+keyo,cid,2,0               ! augmented Lagrange 
+keyo,cid,4,0               ! on Gauss point (from Program Controlled setting)
+keyo,cid,9,2               ! use real geometry with ramped effects
+keyo,cid,7,0               ! No Prediction
+rmod,cid,3,1.       ! FKN
+rmod,cid,5,0.       ! ICONT
+rmod,cid,6,1.       ! PINB
+rmod,cid,10,0.      ! CNOF
+rmod,cid,12,0.      ! FKT
+rmod,cid,36,29      ! WB DSID
+```
+> source: `Exemples_ANSYS/td-56/threaded_connection.dat` lines 6825–6837
+
+FKN = "1.0 × underlying structural element stiffness" semantics, from the solder-joint (electromigration) chapter, §47.4, txt line 25393:
+
+> Following are the contact element properties defined via CONTA174 real constants.
+>
+> Contact Properties | Value | Real Constant | Property
+> 1.0 times underlying element stiffness | FKN | Structural stiffness
+> 1E6 | TCC | Thermal conductance (pW/((μm)2*°C))
+> 1E14 | ECC | Electrical conductance (pA/((μm)2*Volt))
+> 1E6 | DCC | Diffusivity coefficient ((μm)3/s)
+> source: `Exemples_ANSYS/ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt` lines 25393–25402
+
+FKN=1 is optimal for nonlinear analysis, surface-projection method is less sensitive to FKN (rubber-boot chapter, §26, txt line 15484):
+
+> • Compared to other methods, the surface-projection-based contact method (KEYOPT(4) = 3) requires the least number of cumulative iterations to solve this problem.
+> • Convergence of the problem is less sensitive to the normal contact stiffness factor (FKN) when using the surface-projection-based contact method (KEYOPT(4) =3).
+> The surface-projection-based contact method (KEYOPT(4) = 3) produces smoother contact forces than other contact detection algorithms. It is less sensitive to the magnitude of the contact stiffness.
+> For smaller values of FKN (0.1 to 1.0), the variation in cumulative iterations is less for all contact detection methods. But for the higher values of FKN (1 to 10), the variation in cumulative iterations for the surface-projection-based method is much less compared to the other contact detection methods. FKN = 1 is optimal for nonlinear analysis.
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` lines 15484–15495
+
+Rigid-target FKN override — do not use with KEYOPT(2)=3 (td-17 `impact_rigid.dat`):
+
+```
+r,2                                 ! Real constant for the rigid body
+rmodif,2,3,-1e15                    ! Specify FKN=1e15 (do not use for keyopt(2)=3)
+```
+> source: `Exemples_ANSYS/td-17/impact_rigid.dat` lines 56–57
+
+Contact-stiffness-update control (`KEYOPT(10)`) — most pairs in the bundle set `KEYOPT(10)=2` (update each NR iteration); td-2 (hyperelastic seal with rezoning, Showcase §2.3.1, txt line 3953) uses `KEYOPT(10)=0`:
+
+> The contact elements are modeled with CONTA172 with augmented Lagrangian formulation (KEYOPT(2) = 0). The stiffness updates of the contact elements are done at each iteration, based on the mean stress of the underlying solid element (KEYOPT(10) = 0).
+> The target elements are modeled with TARGE169 elements.
+> source: `Exemples_ANSYS/ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt` lines 3952–3955
+
+Convergence-issue guidance mentions pinball/FKT/penetration tolerance together (threaded-connection chapter, §56.8, txt line 27987):
+
+> • If contact-related convergence issues occur during 2D to 3D mapping, try modifying a few contact parameters (such as penetration tolerance, pinball radius, FKN, FKT, and so on). Any such contact-parameter changes must occur before mapping nodal and element solutions from the 2D model to the 3D model and rebalancing the results (MAP2DTO3D,SOLVE).
+> source: `Exemples_ANSYS/ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt` lines 27987–27992
+
+## Friction control (µ)
+
+Friction coefficient is a **material property on the contact element's material**, `MP,MU,matid,µ` (not a KEYOPT). Multiple verified values across the bundle:
+
+```
+mp,mu,cid,5.e-002              ! td-56 threaded connection (µ=5×10⁻⁵, essentially frictionless)
+```
+> source: `Exemples_ANSYS/td-56/threaded_connection.dat` line 6827
+
+```
+mp,mu,1,0.2                    ! td-26 rubber boot seal (µ=0.2)
+```
+> source: `Exemples_ANSYS/td-26/bootseal_3d.dat` lines 68–69
+
+```
+mp,mu,1,0.6         ! Use high value of friction
+```
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` line 15887 (hot-rolling, load step 2)
+
+```
+mp,mu,1,0          ! Use zero value of friction
+```
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` line 15868 (hot-rolling, load step 1)
+
+```
+mp,mu,100,.15             ! Frictional co-efficient
+```
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` line 20258 (bolt-thread, §39.3.3.1.2, with `SECTYPE,5,CONTACT,BOLT`)
+
+```
+mp,mu,100,.1               ! Define friction co-efficient for material Id 100   (general contact, td-42)
+```
+> source: `Exemples_ANSYS/td-42/wirecrimp.dat`, GCDEF block
+
+```
+mp,mu,2,0.0                ! Frictionless contact pair   (td-17 impact, rigid-rigid)
+```
+> source: `Exemples_ANSYS/td-17/impact_rigid.dat` line 78
+
+td-3 o-ring text (demonstration guide §5.3, txt line 3235):
+
+> A frictional interaction is defined for the contact pairs and the friction coefficient of 0.1 is applied (via the MP command). The contact formulation used is the "Lagrange multiplier on contact-normal and penalty-on-tangent" (KEYOPT(2) = 3 on CONTA171).
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` lines 3235–3237
+
+Brake-squeal text (§10.3.2, txt line 4987):
+
+> Frictional surface-to-surface contact pairs with a 0.3 coefficient of friction are used to define contact between the brake pads and disc to simulate frictional sliding contact occurring at the pad-disc interface.
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` line 4987
+
+Temperature-dependent µ (FSW, §30.3.2.2, txt line 16280):
+
+> Because the workpiece material softens and the value of friction coefficient drops as the temperature increases [3], a variable coefficient of friction (0.4 to 0.2) is defined (TB,FRIC with TBTEMP and TBDATA).
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` lines 16279–16281
+
+Optional tangential-friction-stress cap (FSW, §30.3.2.2, txt line 16289):
+
+```
+rmodif,5,9,500e6      ! Max friction stress, N/m2
+```
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` line 16289
+
+## Detection method (KEYOPT(4)) — secondary but important for stiffness sensitivity
+
+Values seen in verified sources: `KEYOPT(4)=0` (Gauss point), `=2` (nodal, normal-to-target), `=3` (surface projection):
+
+```
+keyopt,3,9,2          ! Include interference with ramped effects
+keyopt,3,4,0          ! Gauss point contact detection algorithm
+keyopt,3,10,2         ! Update contact stiffness at each iteration
+```
+> source: `Exemples_ANSYS/td-26/bootseal_3d.dat` lines 27–29 (rigid-flexible pair)
+
+```
+keyopt,4,4,3          ! Define surface projection based contact
+```
+> source: `Exemples_ANSYS/td-26/bootseal_3d.dat` line 31 (self-contact pair)
+
+td-17 `impact_rigid.dat` (nodal detection, required for rigid impact):
+
+```
+keyopt,3,2,0                        ! Augmented Lagrangian
+keyopt,3,4,2                        ! Contact detection on nodal point-normal to tangent
+keyopt,3,7,4                        ! Impact constraints
+keyopt,3,10,2                       ! Update stiffness each iteration
+```
+> source: `Exemples_ANSYS/td-17/impact_rigid.dat` lines 23–26
+
+td-56 Workbench-generated (projection-based):
+
+```
+keyo,cid,4,3               ! on nodal point - normal from contact surface (projection-based method)
+rmod,cid,3,1.       ! FKN
+```
+> source: `Exemples_ANSYS/td-71/lapjoint_fe.dat` lines 192779–192782
+
+Bolt-thread (surface projection preferred for thread accuracy, §39.3.3.1.1, txt line 20225):
+
+> A frictional contact pair is defined between the bolt thread surface (the contact surface) and the base plate thread surface (target surface). The surface projection contact detection method (KEYOPT(4) = 3) is used because it provides more accurate contact tractions and stresses for underlying elements compared with other contact detection methods.
+> source: `Exemples_ANSYS/Ansys-mechanical-apdl-technology-demonstration-guide.txt` lines 20225–20227
+
+## Summary of KEYOPTs / real constants actually observed in the bundle (verified values only)
+
+| Item | Value | Meaning | Verified in |
+|---|---|---|---|
+| `KEYOPT(2)` | 0 | Augmented Lagrangian (default) | td-17, td-56, Showcase §2/§17/§20 |
+| `KEYOPT(2)` | 1 | Pure penalty | td-7 comment; Showcase §17 (wear recommendation) |
+| `KEYOPT(2)` | 2 | MPC algorithm | td-7 (bonded pairs), td-56 |
+| `KEYOPT(2)` | 3 | Lagrange multiplier on normal + penalty on tangent | td-3 oring, td-2 Showcase text |
+| `KEYOPT(2)` | 4 | Lagrange multiplier (pure) — energy-conservation demo | Showcase §17.7.1 / §20.7.1 |
+| `KEYOPT(4)` | 0 | Gauss-point detection | td-26 rigid-flexible, td-56, td-42 |
+| `KEYOPT(4)` | 2 | Nodal, normal-to-target | td-17, td-3, td-56 MPC-bonded |
+| `KEYOPT(4)` | 3 | Surface projection | td-26 self-contact, td-7 cam-valve, td-71, §39 bolt |
+| `KEYOPT(7)` | 0 / 3 / 4 | No control / contact-predictions / impact constraints | td-17, Showcase §17/§20 |
+| `KEYOPT(9)` | 0 / 1 / 2 | Include/exclude initial gap-pen / ramped | td-7, td-26, td-56, §30 FSW |
+| `KEYOPT(10)` | 0 / 2 | Stiffness update: every load step / each NR iteration | td-2 (0), td-7/17/26/56 (2) |
+| `KEYOPT(12)` | 0 / 5 | Standard / Always-bonded | td-7, td-56, §39 bolt |
+| `R` constant 3 | FKN | Normal stiffness factor (× underlying solid elem. stiffness) | td-56 (1), td-17 (1e15), td-42 (0.1), §47 solder (1.0) |
+| `R` constant 5 | ICONT | Initial contact state | td-56, td-71, td-45 |
+| `R` constant 6 | PINB | Pinball radius | td-56 (1), td-71 (1) |
+| `R` constant 9 | Max friction stress | N/m² | §30 FSW (500e6) |
+| `R` constant 10 | CNOF | Contact normal offset | td-56, td-71, td-42 |
+| `R` constant 12 | FKT | Tangential stiffness factor | td-56, td-71, td-45, §57 tire |
+| `MP,MU` | µ | Friction coefficient (material prop on contact elem) | td-3 (0.1), td-26 (0.2), td-56 (5e-5), §10 brake (0.3), §29 hot-roll (0→0.6), §30 FSW (0.4→0.2 via TB,FRIC), §39 bolt (0.15), td-42 (0.1) |
+
+**Bundle coverage caveat (verbatim from the topic page):**
+
+> Exact element coverage matrices and algorithm semantics are "not verified" because the guides are binary PDFs, not page-parsed.
+> source: `okf/topics/contact-management.md`, Overview (last sentence)
+
+> The two `.pdf` files under `Exemples_ANSYS/` and the 14 guides under `Main_documentation_ANSYS/` were not opened (binary); descriptions reflect only their filenames. Page-level cataloguing of the manuals would require PDF text extraction.
+> source: `okf/log.md`, Questions for maintainers (initial-creation entry, 2026-09-21)
+
+The authoritative per-algorithm / per-FKN / per-FKT tradeoff tables (penalty vs AugLag vs LM convergence, wavefront, solver choice, FKN range guidance, FKT effect on sliding accuracy, CNOF/pinball/penetration-tolerance defaults, `KEYOPT(11)` TCC, `KEYOPT(13)`/SLTO for rolling) live in the **`ANSYS_Mechanical_APDL_Contact_Technology_Guide.pdf`** listed in `okf/documentation/index.md`; the bundle points at it but has **not** page-parsed it (see the two caveats above). Every tradeoff statement in this payload is grounded in the verified `.dat` sources or the two Showcase/Demonstration-guide `.txt` mirrors only — not from the PDF body.

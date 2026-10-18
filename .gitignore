@@ -16,3 +16,17 @@ dot-pi/agent/extensions/..../
 
 # stale local RAG index backups (cache litter, never commit)
 rag.stale-*/
+
+# RAG INDEX artifacts — the process (dot-pi/rag/config.json) is committed,
+# the index itself is rebuilt with /rag index|rebuild, never committed:
+*.db
+dot-pi/rag/logs/
+dot-pi/rag/tmp/
+dot-pi/rag/*.bak*
+
+# npm package CACHE is never committed — its manifests live in dot-pi/npm-manifest/
+# (step 3 of the README restores it exactly with `npm ci`)
+dot-pi/agent/npm/
+# the pi-local-rag "node_modules" is a junction into that cache — a materialized
+# copy would duplicate ~498 MB of the cache; the junction is recreated at install
+dot-pi/agent/extensions/pi-local-rag/node_modules/

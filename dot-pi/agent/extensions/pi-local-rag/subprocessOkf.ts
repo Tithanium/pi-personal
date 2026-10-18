@@ -1,9 +1,12 @@
 /**
  * subprocessOkf.ts — the `Okf_only_rag` child (goal v3 PART 5, task 5 STEP 2).
  *
- * The STRICT OKF-ONLY profile (config.ragProfile === "okf-only", selected by
- * effectiveSubprocess in config.ts). Unlike D (which researches the indexed
- * corpus), this child draws ONLY from the OKF knowledge bundles — the
+ * The Okf-family profiles — `okf-wiki` (scored wiki funnel) and `okf-agent`
+ * (the ROUTER: the wiki funnel FIRST on a matched plan, the grep-all-rag
+ * probe + relay as its second option) — both dispatched here by
+ * effectiveSubprocess in config.ts (OKF_VARIANT_PROFILES). Unlike G (which
+ * researches the indexed corpus), these children draw ONLY from the OKF
+ * knowledge bundles — the
  * `okf/` directories under config.trackedPaths. The bundles are EXCLUDED from
  * the vector index by design (`excludePatterns: ["okf/*"]`, enforced at index
  * time in chunking.ts), so no rag_* tool can ever serve them: raw
@@ -23,16 +26,16 @@
  *   CHILD (reads everything else): index.md map → frontmatter shortlist →
  *   targeted grep → curated synthesis with file:line cites.
  *
- * Edges (D3, STRICT — no fallthrough to D or any other resource):
+ * Edges (D3, STRICT — no fallthrough to G or any other resource):
  *   - NO bundle under trackedPaths / dominant affinity < OKF_MIN_AFFINITY
  *     → degraded { ok: false } result, nothing spawned, nothing injected;
  *   - the child answering exactly "UNRELATED" → isOkfUnrelated void predicate
  *     (shared runner shows ✓ + outcome "void", the hook injects nothing —
- *     the `if (sub === "S" || sub === "D" || okfOnly)` kill-switch in index.ts
+ *     the `if (sub === "S" || sub === "G" || okfOnly)` kill-switch in index.ts
  *     then returns before the legacy inline path).
  *
- * Runtime shape mirrors runSubprocessD: shared visible runner
- * (subprocessSmoke.ts → panel + escape gate), resolveDModel model precedence,
+ * Runtime shape mirrors runSubprocessGrep: shared visible runner
+ * (subprocessSmoke.ts → panel + escape gate), resolveGrepModel model precedence,
  * config thinking level, payload = the child's FINAL MESSAGE (≤ 10 KB,
  * freshness header as its first line), timeout = config.ragSubagentHookTimeoutMs.
  */
@@ -42,36 +45,100 @@ import { join, resolve } from "node:path";
 import type { RagQueryAgent } from "./spawnRagSubagent.ts";
 import type { SubagentFrameData } from "./subagentFrame.ts";
 import { runVisibleSubagent, type SmokeRunResult } from "./subprocessSmoke.ts";
-import { D_THINKING_LEVEL, D_UNRELATED, resolveDModel } from "./subprocessD.ts";
+import { GREP_THINKING_LEVEL, GREP_UNRELATED, resolveGrepModel } from "./subprocessGrep.ts";
+import { shortlistWikiConcepts, type WikiScoredConcept } from "./wikiShortlist.ts";
 
 /** Raw, read-only tool allowlist for the Okf child ONLY (critic finding 6):
  *  the deterministic funnel (index.md → frontmatter → targeted grep) never
  *  needs `bash`, and a mutating capability held behind prose-only prohibition
- *  is the wrong default for a strict read-only child. D keeps its own
- *  D_TOOLS (`…, bash`) unchanged. ONE source shared by
- *  agents/okf-only-rag.md frontmatter, the runtime `--tools` argv
+ *  is the wrong default for a strict read-only child. G keeps its own
+ *  GREP_TOOLS (`…, bash`) unchanged. ONE source shared by
+ *  agents/okf-wiki-rag.md frontmatter, the runtime `--tools` argv
  *  (spawnRagSubagent: agent.tools → args) and the tests. */
 export const OKF_TOOLS: string[] = ["read", "grep", "find", "ls"];
 
-/** Payload budget for the child's final message (research §4: D allows 15 KB,
+/** Router allowlist for the `okf-agent` variant ONLY — deliberately a
+ *  SEPARATE array (never the OKF_TOOLS reference): the probe still runs on
+ *  raw read/grep/find/ls, but the fallback STEP 2 needs the pi-local-rag
+ *  extension's `subagent` tool to launch the grep-all-rag researcher
+ *  (agents/grep-all-rag.md frontmatter mirrors this list). Extensions
+ *  auto-load in `-p` children, so `subagent` resolves when allowlisted. */
+export const OKF_AGENT_TOOLS: string[] = ["read", "grep", "find", "ls", "subagent"];
+
+/** Payload budget for the child's final message (research §4: G allows 15 KB,
  *  ≤ 10 KB recommended here for merge headroom under the <rag-context> wrapper). */
 export const OKF_PAYLOAD_MAX_BYTES = 10 * 1024;
 
 /** The exact final message meaning "off-bundle question → inject nothing".
- *  Shared with D — the SAME void contract (`UNRELATED[.!]*`). */
-export const OKF_UNRELATED = D_UNRELATED;
+ *  Shared with G — the SAME void contract (`UNRELATED[.!]*`). */
+export const OKF_UNRELATED = GREP_UNRELATED;
 
 /** D3 void predicate wired into the shared runner. */
 export function isOkfUnrelated(text: string): boolean {
   return OKF_UNRELATED.test(text.trim());
 }
 
+// ─── injected options (APPEND-ONLY, 2026-10-17) — the variant registry ─────
+//
+// The `/rag subagent` picker is append-only: after the 2026-10-18
+// consolidation the surviving Okf-family profiles are "okf-wiki" and
+// "okf-agent" (the okf-only / okf-inline rows are gone) — Okf-FAMILY VARIANTS
+// (config.ts OKF_VARIANT_PROFILES → effective "Okf" → this module). One
+// registry row drives every per-variant difference: tools, payload cap and
+// panel label; the system prompt is selected inside runSubprocessOkfOnly so
+// the shared plan (planOkfRun) / freshness header / void edge / timeout /
+// model precedence stay IDENTICAL across the family.
+
+export type OkfVariantProfile = "okf-wiki" | "okf-agent";
+export interface OkfVariantSpec {
+  profile: OkfVariantProfile;
+  /** Visible subagent-frame label (okf-wiki → "rag-okf-wiki", okf-agent →
+   *  "rag-okf-agent" — in-service frames and tests see it). */
+  label: string;
+  /** Runtime `--tools` argv source (= the agent .md frontmatter tools). */
+  tools: string[];
+  /** Payload cap: capOkfPayload budget for the child's final message.
+   *  0 = UNCAPPED — the cap call is skipped and the content flows verbatim
+   *  (okf-agent's relayed grep-all-rag answer). */
+  payloadMaxBytes: number;
+}
+
+export const OKF_VARIANTS: Record<OkfVariantProfile, OkfVariantSpec> = {
+  // Fair-comparison pass 2026-10-18: EVERY row payloadMaxBytes = 0 (UNCAPPED) —
+  // a per-method cap biases the cross-method benchmark (user decision). The
+  // cap machinery stays for any future need; 0 skips the call (guard below).
+  // wiki: scored TF-IDF pre-pass + trust/conflict funnel.
+  "okf-wiki": { profile: "okf-wiki", label: "rag-okf-wiki", tools: OKF_TOOLS, payloadMaxBytes: 0 },
+  // okf-agent: the ROUTER variant — on a matched planOkfRun it renders the
+  // SAME wiki funnel ("okf-wiki as FIRST option", user 2026-10-18); on any
+  // other plan kind it spawns the fallback probe + relay child
+  // (buildOkfAgentFallbackSystemPrompt); payloadMaxBytes 0 = UNCAPPED (the
+  // relayed grep-all-rag payload flows verbatim).
+  "okf-agent": { profile: "okf-agent", label: "rag-okf-agent", tools: OKF_AGENT_TOOLS, payloadMaxBytes: 0 },
+};
+
+/** Resolve a stored/dynamic profile name to its variant spec. Unknown names
+ *  degrade to okf-wiki (never throw — a hand-edited ragProfile reaches here
+ *  only through normalizeRagProfile's membership check, this is the belt to
+ *  that suspenders). */
+export function resolveOkfVariant(profile: string | undefined): OkfVariantSpec {
+  const key = String(profile ?? "").trim() as OkfVariantProfile;
+  return OKF_VARIANTS[key] ?? OKF_VARIANTS["okf-wiki"];
+}
+
 // ─── payload budget enforcement (critic finding 3) ───────────────────────────
 
+/** The truncation marker for a given cap — the default (10 KB) value is
+ *  byte-identical to the pre-variant OKF_TRUNCATION_MARKER (tests + payloads
+ *  depend on that exact string). */
+export function okfTruncationMarker(maxBytes: number): string {
+  const kb = Math.round(maxBytes / 1024);
+  return `\n…[truncated to ${kb} KB — full answer available on request]`;
+}
+
 /** The truncation marker appended when the child's final message exceeds
- *  OKF_PAYLOAD_MAX_BYTES — the cap was asserted but never enforced before. */
-export const OKF_TRUNCATION_MARKER =
-  "\n…[truncated to 10 KB — full answer available on request]";
+ *  okfTruncationMarker's default (OKF_PAYLOAD_MAX_BYTES = 10 KB). */
+export const OKF_TRUNCATION_MARKER = okfTruncationMarker(OKF_PAYLOAD_MAX_BYTES);
 
 export interface OkfPayloadCap {
   content: string;
@@ -90,12 +157,13 @@ export interface OkfPayloadCap {
 export function capOkfPayload(content: string, maxBytes: number = OKF_PAYLOAD_MAX_BYTES): OkfPayloadCap {
   const buf = Buffer.from(content, "utf-8");
   if (buf.length <= maxBytes) return { content, truncated: false };
-  const budget = Math.max(0, maxBytes - Buffer.byteLength(OKF_TRUNCATION_MARKER, "utf-8"));
+  const marker = okfTruncationMarker(maxBytes);
+  const budget = Math.max(0, maxBytes - Buffer.byteLength(marker, "utf-8"));
   const head = buf.subarray(0, budget).toString("utf-8").replace(/\uFFFD+$/, "");
   return {
-    content: head + OKF_TRUNCATION_MARKER,
+    content: head + marker,
     truncated: true,
-    note: `okf payload over cap — ${buf.length} B > ${maxBytes} B — truncated to 10 KB`,
+    note: `okf payload over cap — ${buf.length} B > ${maxBytes} B — truncated to ${Math.round(maxBytes / 1024)} KB`,
   };
 }
 
@@ -365,7 +433,7 @@ export type OkfPlan =
  * Pure plan: discovery + affinity in one deterministic step. `kind:
  * "run"` = spawn the child with this selection; the other two kinds are the
  * D3 edges — the caller returns a degraded { ok: false } result WITHOUT
- * spawning (nothing to read, nothing to inject; no fallthrough to D or the
+ * spawning (nothing to read, nothing to inject; no fallthrough to G or the
  * legacy inline path).
  */
 export function planOkfRun(trackedPaths: readonly string[], question: string): OkfPlan {
@@ -418,64 +486,27 @@ export function buildOkfFreshnessHeader(bundles: readonly string[]): string {
 
 // ─── prompt builders (dynamic — bundle paths live in config, not in the agent md)
 
-/**
- * The production OKF system prompt — built DYNAMICALLY at spawn time (mirror
- * of buildDSystemPrompt: the bundle list + freshness header come from the
- * config-driven discovery, so agents/okf-only-rag.md stays the static identity
- * spec and never carries stale paths). The whole discovery/shortlist/grep
- * strategy is described TO THE CHILD here: the child does the reading.
- */
-export function buildOkfSystemPrompt(selection: OkfSelection, header: string): string {
-  const primary = `- ${selection.dominant}  (DOMINANT — start here)`;
-  const secondary = selection.secondary
-    ? `\n- ${selection.secondary}  (secondary — cross-check/extend only where it adds to the dominant)`
-    : "\n- (no secondary bundle within the affinity margin)";
-  return `You are OKF-ONLY — the knowledge-bundle researcher subagent of a local-RAG setup. Your complete answer is INJECTED as context into a parent conversation that will use it to answer the user well. Your ONLY sources of truth are the OKF knowledge bundles below — reached with the raw read / grep / find / ls tools. NO rag_* / retrieval tools, NO web, NO other corpus: OKF bundles are excluded from the vector index by design, so the bundle FILES are everything you have.
-
-OKF BUNDLES (your ONLY sources of truth):${primary}${secondary}
-
-BUNDLE ANATOMY (read the map first, never the whole bundle)
-- \`index.md\` — the concept map: bullet links + one-line synopses. Read the DOMINANT bundle's index.md FIRST; read the secondary bundle's index.md only to judge cross-relevance.
-- \`log.md\` — append-only history, may be HUGE (hundreds of KB): read only its headings/dates if you need status history, NEVER inline or quote it at length.
-- concept/topic/example files — Markdown with YAML frontmatter; \`description:\` (often + \`tags:\`, \`type:\`, \`status:\`, \`verified:\`) on essentially every non-reserved file.
-
-METHOD (the funnel — do the reading YOURSELF; the parent only routed you here)
-1. Read the dominant bundle's index.md as the map; locate the bullets that serve each sub-ask of the question.
-2. Shortlist concept/topic files by their frontmatter (\`description\`/\`tags\`/\`type\`) against the question terms.
-3. Targeted grep + read of ONLY the shortlisted files — extract the exact passages (signatures, parameter tables, steps, constraints). Never dump a whole file blindly.
-4. Optionally cross the question against the secondary bundle's index.md (step above) and pull ONLY what genuinely extends the dominant bundle's answer.
-5. Curate: organize per sub-ask IN THE USER'S WORDS, quote the decisive lines verbatim. Wisdom over volume — synthesis of what serves the question, not a directory listing.
-
-PAYLOAD (= your FINAL MESSAGE), Markdown, ≤ 10 KB
-- LINE 1 must be EXACTLY this freshness header (the parent shows it for staleness): 
-${header}
-- Then \`## <sub-ask>\` sections covering EVERY sub-ask; every fact carries a \`file:line\` cite (path relative to the bundle you read, e.g. \`concepts/foo.md:12\`).
-- Prefer quoting the exact passage over describing it. When bundle evidence is thin or self-declared unverified (e.g. no \`verified:\` stamp, a stub file, FR/EN mix), SAY SO inline — never present curated-but-unverified content as confirmed.
-
-RELEVANCE EDGE (STRICT)
-- If the bundles contain NOTHING topically relevant to the question, your FINAL MESSAGE must be EXACTLY the single word UNRELATED — nothing else. There is NO fallback corpus; do not answer from your own knowledge.
-
-RULES
-- The bundles are READ-ONLY. Never write, edit or create files, never author/validate bundles (okf_capture and the okf_* tools are NOT yours), never run commands that modify anything.
-- Ground everything in what you actually read; never invent a file:line or a bundle path.
-- No query/round/tool budget, but once every sub-ask is served, stop.
-- The payload IS your final message — no preamble, no report about your process.`;
-}
-
 /** Production OKF task body (the user prompt, verbatim, plus deliverable terms).
- *  FENCE SAFETY (critic finding 8): a user-prompt line EQUAL to one of the
- *  heredoc tokens (`<<<PROMPT`, `PROMPT`, `>>>`) would otherwise terminate
- *  the fence early and let the trailing instruction be read as user text —
- *  each such inner line gets a zero-width space (U+200B) appended: minimal,
- *  deterministic, visually verbatim (the real fences stay untouched).
- *  Parity with D is inherited; only the Okf path is fixed here. */
+ *  FENCE SAFETY lives in fenceOkfPrompt below (SHARED with
+ *  buildOkfAgentFallbackTask — this builder's output stays byte-identical). */
 const OKF_TASK_FENCES = ["<<<PROMPT", "PROMPT", ">>>"];
 
-export function buildOkfTask(userPrompt: string): string {
-  const body = userPrompt
+/** FENCE SAFETY (critic finding 8) — the SHARED fence-safe copy of a user
+ *  prompt: a user-prompt line EQUAL to one of the heredoc tokens
+ *  (`<<<PROMPT`, `PROMPT`, `>>>`) would otherwise terminate the fence early
+ *  and let the trailing instruction read as user text — each such inner line
+ *  gets a zero-width space (U+200B) appended: minimal, deterministic,
+ *  visually verbatim (the real fences stay untouched). Parity with G is
+ *  inherited; only the Okf path is fixed here. */
+function fenceOkfPrompt(userPrompt: string): string {
+  return userPrompt
     .split("\n")
     .map((line) => (OKF_TASK_FENCES.includes(line.trim()) ? line + "\u200B" : line))
     .join("\n");
+}
+
+export function buildOkfTask(userPrompt: string): string {
+  const body = fenceOkfPrompt(userPrompt);
   return [
     `USER PROMPT (verbatim):`,
     `<<<PROMPT`,
@@ -487,7 +518,158 @@ export function buildOkfTask(userPrompt: string): string {
   ].join("\n");
 }
 
-// ─── the subprocess (mirror of runSubprocessD) ────────────────────────────────
+// ─── wiki funnel system prompt (okf-wiki — 2026-10-17, router-first for okf-agent too) ──
+
+/** Shared bundle list block (DOMINANT + secondary lines) — rendered by the
+ *  wiki prompt below, the profile-independent part of the envelope. */
+function okfBundleBlock(selection: OkfSelection): string {
+  const primary = `- ${selection.dominant}  (DOMINANT — start here)`;
+  const secondary = selection.secondary
+    ? `\n- ${selection.secondary}  (secondary — cross-check/extend only where it adds to the dominant)`
+    : "\n- (no secondary bundle within the affinity margin)";
+  return `${primary}${secondary}`;
+}
+
+/**
+ * The `okf-wiki` system prompt — the APPENDED scored-funnel variant: the
+ * parent runs a deterministic TF-IDF screen over the dominant bundle's concept
+ * files (wikiShortlist.ts — ported from pi-okf-wiki, see
+ * ~/.pi/scratch/wiki-src-brief.md) and the child works the four-stage wiki
+ * funnel (map → scored candidates → grep gaps → 1-hop expansion) with the
+ * trust/conflict/evidence rules. Same identity/edges/payload envelope in
+ * BOTH Okf profiles' matched branch (okf-agent renders this same wiki pipe —
+ * "okf-wiki as FIRST option"): freshness header line 1, `## <sub-ask>` sections
+ * with file:line cites, UNRELATED = void, read-only, no own knowledge.
+ */
+export function buildOkfWikiSystemPrompt(
+  selection: OkfSelection,
+  header: string,
+  shortlist: readonly WikiScoredConcept[],
+): string {
+  const shortlistBlock = shortlist.length
+    ? shortlist
+        .map((c, i) =>
+          `${i + 1}. ${c.rel}  (score ${c.score.toFixed(3)})${c.description ? ` — ${c.description}` : ""}`,
+        )
+        .join("\n")
+    : "- (no scored candidate — rely on the index.md map + targeted grep)";
+  return `You are OKF-WIKI — the knowledge-bundle RESEARCHER subagent (wiki-style scored funnel) of a local-RAG setup. Your complete answer is INJECTED as context into a parent conversation that will use it to answer the user well. Your ONLY sources of truth are the OKF knowledge bundles below — reached with the raw read / grep / find / ls tools. NO rag_* retrieval tools, NO web, NO other corpus, NO answering from your own knowledge: outside the bundles the question is UNRELATED.
+
+OKF BUNDLES (your ONLY sources of truth):
+${okfBundleBlock(selection)}
+
+SCORED SHORTLIST (deterministic parent pre-pass — TF-IDF over the dominant bundle's concept files, best candidates first)
+${shortlistBlock}
+Treat it as a CANDIDATES list, never as the answer: files absent from it can still serve sub-asks — the index.md map governs.
+
+BUNDLE ANATOMY
+- \`index.md\` — the concept map (bullet links + one-line synopses): read the DOMINANT bundle's FIRST. \`log.md\` — append-only history, possibly huge: headings only, NEVER inline or quote it at length. Concept/topic files — Markdown + YAML frontmatter (\`description:\`, often \`tags:\`, \`type:\`, \`status:\`, \`verified:\`).
+
+METHOD (four stages — the reading is YOURS, the parent only ranked the candidates)
+1. MAP — read the dominant bundle's index.md; locate the bullets serving each sub-ask (secondary bundle's index.md = cross-check only).
+2. SCORED CANDIDATES — for each shortlisted file: OPEN it and read the WHOLE body (a snippet is never enough); extract the exact passages (signatures, parameter tables, steps, constraints).
+3. GAPS — targeted grep + read for what map and shortlist did not cover.
+4. EXPANSION — follow ONE hop of explicit concept links (supersedes / see-also / relative Markdown links) only where they add or resolve evidence.
+
+EVIDENCE RULES (trust + conflicts)
+- Prefer evidence the bundle marks \`verified:\` / newer; whatever declares itself stale, stub, unverified or self-inconsistent must be flagged INLINE where it affects the claim.
+- When two sources disagree and neither is marked canonical/superseding: present BOTH and label them unverified — never silently pick one (write a \`## Conflicts\` section where they span sub-asks).
+- Removed/archived/trash content is NEVER evidence: if a link points into it, note "source removed" and do not quote it.
+
+PAYLOAD (= your FINAL MESSAGE), Markdown, NO SIZE LIMIT (fair-comparison pass — completeness beats brevity)
+- LINE 1 must be EXACTLY this freshness header (the parent shows it for staleness):
+${header}
+- Then \`## <sub-ask>\` sections covering EVERY sub-ask; every fact carries a bundle-relative \`file:line\` cite (e.g. \`concepts/foo.md:12\`) AND quotes the decisive line verbatim.
+- Wisdom over volume: synthesis serving the question, quoted precisely — no process report, no preamble.
+
+RELEVANCE EDGE (STRICT)
+- If the bundles contain NOTHING topically relevant to the question, your FINAL MESSAGE must be EXACTLY the single word UNRELATED — nothing else. There is NO fallback corpus; do not answer from your own knowledge.
+
+RULES
+- The bundles are READ-ONLY. Never write, edit or create files, never author/validate bundles (okf_capture and the okf_* tools are NOT yours), never run commands that modify anything.
+- Ground everything in what you actually read; never invent a file:line or a bundle path.
+- No query/round/tool budget, but once every sub-ask is served, stop. The payload IS your final message.`;
+}
+
+// ─── okf-agent router: the FALLBACK prompt + task (second batch) ────────────
+
+/**
+ * The `okf-agent` FALLBACK system prompt — the branch the HOST takes when
+ * planOkfRun did NOT return "run" (no okf bundle under the tracked paths, or
+ * every affinity below OKF_MIN_AFFINITY). Unlike every other Okf variant
+ * this profile does NOT degrade the run: the child probes the tracked
+ * resources ITSELF (STEP 1), launches the `grep-all-rag` corpus researcher
+ * EXACTLY ONCE via the extension's `subagent` tool on the first genuine hit
+ * (STEP 2, grep template specified below) and relays the subagent's full
+ * answer VERBATIM as the payload (STEP 3). No freshness header (nothing
+ * matched), payload = variant.payloadMaxBytes 0 = UNCAPPED, and the shared
+ * void edge still applies (a final message of exactly UNRELATED injects
+ * nothing — see isOkfUnrelated).
+ */
+export function buildOkfAgentFallbackSystemPrompt(trackedPaths: readonly string[]): string {
+  const paths = trackedPaths.length
+    ? trackedPaths.map((p) => `- ${p}`).join("\n")
+    : "- (none — no tracked path configured; nothing to probe → take the EXIT EDGE)";
+  return `You are OKF-AGENT — the ROUTER subagent of pi-local-rag's \`okf-agent\` injection option (profile \`okf-agent\`). Your complete FINAL MESSAGE is injected as context into a parent conversation that will use it to answer the user well — it IS the payload, not a report about one.
+
+STATE (the host already decided this — do NOT redo it)
+- The host already ran the quick OKF-relevance check: this is the FALLBACK branch — NO okf bundle matched the topic (the tracked-path list below may be empty). Do NOT attempt to read any okf bundle, and do NOT answer from your own knowledge: your ONLY sources are the TRACKED RESOURCES below, reached with raw grep / find / ls / read.
+
+TRACKED PATHS (absolute):
+${paths}
+
+STEP 1 — RESOURCE PROBE (you do it YOURSELF, quickly)
+- With raw grep / find / ls / read against ONLY the tracked paths above, run a HANDFUL of query-term probes — about 6 tool calls MAXIMUM — to decide whether the tracked resources relate to the question even remotely. Probe \`index.md\` maps and \`description:\`-rich frontmatter files FIRST.
+- Stop at the FIRST genuine hit (a file, heading, description or grep line that speaks to the question even sideways).
+
+EXIT EDGE (nothing relates — take it the moment that is clear)
+- If nothing in the resources relates to the question — or the tracked-path list above is empty — your FINAL MESSAGE must be EXACTLY the single word UNRELATED, and you stop (empty-payload edge; nothing gets injected).
+
+STEP 2 — LAUNCH the corpus researcher (EXACTLY ONCE)
+- On the first genuine hit, call the \`subagent\` tool EXACTLY ONCE with this task argument — the GREP TEMPLATE, with <USER PROMPT> filled from your own task body VERBATIM:
+    { agent: "grep-all-rag", task: <the filled template below> }
+    USER PROMPT (verbatim):
+    <<<PROMPT
+    <USER PROMPT>
+    PROMPT
+    >>>
+    TRACKED PATHS (absolute):
+${paths}
+    Contract: UNLIMITED greps and reads — NO round limit, NO result-count limit, NO output byte budget; search EVERYTHING under the tracked paths; relevance-filtered VERBATIM quotes organized under \`## <aspect>\` sections, every quote carrying a \`file:line\` cite (path relative to the scanned root); exactly UNRELATED if nothing fits.
+- Then WAIT for its answer. Never launch a second call, for any reason.
+
+STEP 3 — RELAY (= your FINAL MESSAGE)
+- Your FINAL MESSAGE is the subagent's FULL answer VERBATIM, with NOTHING added — no preamble, no freshness header, no process report (its answer already is a \`## …\` payload with \`file:line\` cites).
+- If the subagent call FAILS or its answer is empty, your FINAL MESSAGE must be EXACTLY the single word UNRELATED — never invent content.
+
+RULES (universal)
+- The tracked files are READ-ONLY: never write, edit or create files, never run modifying commands.
+- You have NO rag_* retrieval tools and NO okf_* authoring tools.
+- Ground everything in what was actually read; never invent a \`file:line\` or a path.`;
+}
+
+/**
+ * The `okf-agent` FALLBACK task body: the SAME fence-safe copy of the user
+ * prompt as buildOkfTask (shared fenceOkfPrompt — ZWSP protection against
+ * heredoc-token lookalike lines), the absolute tracked-path list, and a
+ * one-line pointer that the whole procedure lives in the system prompt.
+ */
+export function buildOkfAgentFallbackTask(userPrompt: string, trackedPaths: readonly string[]): string {
+  return [
+    `USER PROMPT (verbatim):`,
+    `<<<PROMPT`,
+    fenceOkfPrompt(userPrompt),
+    `PROMPT`,
+    `>>>`,
+    ``,
+    `TRACKED PATHS (absolute):`,
+    ...trackedPaths.map((p) => `- ${p}`),
+    ``,
+    `The SYSTEM PROMPT holds the procedure — follow it (probe → launch grep-all-rag ONCE → relay).`,
+  ].join("\n");
+}
+
+// ─── the subprocess (mirror of runSubprocessGrep) ────────────────────────────────
 
 export interface SubprocessOkfOptions {
   prompt: string;
@@ -497,26 +679,35 @@ export interface SubprocessOkfOptions {
   /** config.ragSubagentHookTimeoutMs — hard cap. */
   timeoutMs: number;
   model?: string;
-  /** config.ragModel — re-validated each run by resolveDModel (shared with D). */
+  /** config.ragModel — re-validated each run by resolveGrepModel (shared with G). */
   ragModel?: string;
   /** config.ragThinkingLevel → child `--thinking <level>` (off…max). */
   thinkingLevel?: string;
   /** Classical-subagent result frame (see subagentFrame.ts). */
   appendFrame?: (frame: SubagentFrameData) => void;
+  /** Injection option (the `/rag subagent` profile that dispatched here —
+   *  config.ts OKF_VARIANT_PROFILES). Absent/unknown → "okf-wiki", the
+   *  original strict variant. The hook passes
+   *  `dispatch.profile` (already normalized). */
+  variant?: string;
 }
 
 /**
  * Serve the OKF-only profile for one user prompt. Never throws: degrades to
  * { ok: false } + note (the hook then injects nothing and the conversation
- * proceeds — NO fallthrough to D or the legacy inline path, index.ts owns the
+ * proceeds — NO fallthrough to G or the legacy inline path, index.ts owns the
  * kill-switch). Pre-spawn decisions (discovery/affinity) are the pure helpers
  * above, so tests cover them without spawning anything. On a clean run the
  * payload budget is ENFORCED here (capOkfPayload, critic finding 3): content
  * flows verbatim from runVisibleSubagent → buildRagInjectionText otherwise.
  */
 export async function runSubprocessOkfOnly(opts: SubprocessOkfOptions): Promise<SmokeRunResult> {
+  // Per-variant spec FIRST: the `okf-agent` ROUTER must reach its FALLBACK
+  // branch below even when planOkfRun degraded — every other variant keeps
+  // the strict pre-spawn edge byte-identical (degraded result, NO spawn).
+  const variant = resolveOkfVariant(opts.variant);
   const plan = planOkfRun(opts.trackedPaths, opts.prompt);
-  if (plan.kind !== "run") {
+  if (plan.kind !== "run" && variant.profile !== "okf-agent") {
     // D3 edge: no bundle / nothing relevant → degraded result, NO spawn.
     return {
       ok: false,
@@ -528,16 +719,42 @@ export async function runSubprocessOkfOnly(opts: SubprocessOkfOptions): Promise<
       note: plan.note,
     };
   }
-  // Same model/thinking precedence as D (opts.model > ragModel if valid >
-  // ctx.model > D_MODEL — one stderr line when a stored ragModel is skipped).
-  const model = resolveDModel(opts);
-  const thinkingLevel = opts.thinkingLevel ?? D_THINKING_LEVEL;
-  const header = buildOkfFreshnessHeader(
-    plan.secondary ? [plan.dominant, plan.secondary] : [plan.dominant],
-  );
+  // Same model/thinking precedence as G (opts.model > ragModel if valid >
+  // ctx.model > GREP_MODEL — one stderr line when a stored ragModel is skipped).
+  const model = resolveGrepModel(opts);
+  const thinkingLevel = opts.thinkingLevel ?? GREP_THINKING_LEVEL;
+  // Per-variant system prompt; plan/header/void edge/timeout/model precedence
+  // are SHARED across the Okf family (appended options 2026-10-17);
+  // okf-agent is the router: matched plan → the WIKI funnel (okf-wiki as
+  // FIRST option), any other plan kind → the fallback probe + grep-all-rag
+  // relay (no freshness header).
+  // `!` (definite assignment): the prompt-selection `if` below is exhaustive
+  // over OkfVariantProfile ("okf-wiki" | "okf-agent") — no dead else that
+  // could silently mask a registry/type drift.
+  let systemPrompt!: string;
+  let taskBody: string;
+  if (plan.kind !== "run") {
+    // `okf-agent` ONLY — the guard above took every other variant here:
+    // FALLBACK router branch, child spawns with no header (nothing matched).
+    systemPrompt = buildOkfAgentFallbackSystemPrompt(opts.trackedPaths);
+    taskBody = buildOkfAgentFallbackTask(opts.prompt, opts.trackedPaths);
+  } else {
+    const header = buildOkfFreshnessHeader(
+      plan.secondary ? [plan.dominant, plan.secondary] : [plan.dominant],
+    );
+    taskBody = buildOkfTask(opts.prompt);
+    if (variant.profile === "okf-wiki" || variant.profile === "okf-agent") {
+      // okf-agent (the ROUTER): "okf-wiki as FIRST option" (user, 2026-10-18) —
+      // matched plan -> deterministic TF-IDF shortlist + wiki funnel; the
+      // grep-all-rag fallback (buildOkfAgentFallbackSystemPrompt) stays the
+      // second option.
+      const shortlist = shortlistWikiConcepts(plan.dominant, okfQueryTerms(opts.prompt));
+      systemPrompt = buildOkfWikiSystemPrompt(plan, header, shortlist);
+    }
+  }
   const agent: RagQueryAgent = {
-    systemPrompt: buildOkfSystemPrompt(plan, header),
-    tools: OKF_TOOLS,
+    systemPrompt,
+    tools: variant.tools,
     model,
     thinkingLevel,
     filePath: "",
@@ -546,22 +763,34 @@ export async function runSubprocessOkfOnly(opts: SubprocessOkfOptions): Promise<
     prompt: opts.prompt,
     ctx: opts.ctx,
     timeoutMs: opts.timeoutMs,
-    // Same silent-stretch budget as D: a grep round over 80+ bundle files can
-    // pause output longer than the 45 s default.
-    stallMs: Math.min(120_000, Math.max(45_000, Math.floor(opts.timeoutMs / 4))),
-    label: "rag-okf-only",
+    // Same silent-stretch budget as G: a grep round over 80+ bundle files can
+    // pause output longer than the 45 s default. EXCEPTION — okf-agent ONLY,
+    // and ONLY on the FALLBACK router branch (`plan.kind !== "run"`): that
+    // branch's task launches a NESTED subagent (grep-all-rag) whose call can
+    // emit no child stdout for the whole nested run, so the family formula
+    // would false-kill it — nested silence only exists there, so only there
+    // the silence watchdog equals the hard cap. The MATCHED branch
+    // (`plan.kind === "run"`, wiki funnel, nothing nested) and every
+    // other variant keep the family formula byte-identical.
+    stallMs: variant.profile === "okf-agent" && plan.kind !== "run"
+      ? opts.timeoutMs
+      : Math.min(120_000, Math.max(45_000, Math.floor(opts.timeoutMs / 4))),
+    label: variant.label,
     agent,
     meta: `${model} · thinking ${thinkingLevel}`,
-    taskBody: buildOkfTask(opts.prompt),
+    taskBody,
     isVoidPayload: isOkfUnrelated,
     appendFrame: opts.appendFrame,
   });
   if (run.content === null) return run;
-  // Payload budget (critic finding 3): under OKF_PAYLOAD_MAX_BYTES the
-  // content is returned untouched; over it, truncate at a UTF-8-safe
-  // boundary, append the marker and surface a note (merged with any existing
-  // one) so the hook's "injected" line shows why the payload shrank.
-  const capped = capOkfPayload(run.content);
+  // Payload budget: under the variant's cap the content is returned
+  // untouched; over it, truncate at a UTF-8-safe boundary, append the marker
+  // and surface a note (merged with any existing one) so the hook's
+  // "injected" line shows why the payload shrank. payloadMaxBytes 0 = the
+  // variant is declared UNCAPPED (okf-agent) — the cap call is SKIPPED and
+  // the content flows verbatim.
+  if (variant.payloadMaxBytes <= 0) return run;
+  const capped = capOkfPayload(run.content, variant.payloadMaxBytes);
   if (!capped.truncated) return run;
   return {
     ...run,

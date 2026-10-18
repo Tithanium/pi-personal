@@ -1,0 +1,65 @@
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_fedoo\okf (index.md 2026-10-15, log.md 2026-10-16)
+
+## Exact function call for a rectangular mesh
+
+Use **`fedoo.mesh.rectangle_mesh`** (the "preferred structured/mapped quad generator for a rectangle"):
+
+```python
+import fedoo as fd
+
+mesh = fd.mesh.rectangle_mesh(nx=41, ny=21, x_min=0, x_max=16.0,
+                              y_min=0, y_max=2.0,
+                              elm_type="quad4", name="Domain")
+```
+
+Full exact signature (fedoo 1.0.1, verified from the installed package via `inspect.signature`):
+
+```python
+rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1,
+               elm_type="quad4", ndim=None, name="")
+```
+
+- `documentation/mesh.md:44` — `| \`rectangle_mesh\` | 2D rectangle — signature (1.0.1): \`rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1, elm_type="quad4", ndim=None, name="")\`; \`nx\`/\`ny\` are **node counts**`
+- `concepts/nonlinear-problem.md:117-120` — "`rectangle_mesh` full signature (1.0.1, `fedoo/mesh/simple.py`): `rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1, elm_type="quad4", ndim=None, name="")`; `nx`/`ny` are node counts, `elm_type` in `tri3`/`tri6`/`quad4`/`quad8`/`quad9`."
+- `examples/poisson-equation.md:42` (verified run) — "`fd.mesh.rectangle_mesh(nx=11, ny=11, x_min=0, x_max=1, y_min=0, y_max=1, elm_type='quad4', ndim=None, name='')`" is the exact 1.0.1 signature "verified against the installed package".
+
+### Key parameter semantics
+
+- **`nx`/`ny` are NODE counts, not element counts.** `documentation/mesh.md:44` — "`nx`/`ny` are **node counts**"; quad element count is `(nx-1)×(ny-1)` (defaults 11×11 nodes → 121 nodes / 100 `quad4`, verified 2026-10-15). `examples/poisson-equation.md:60` — "`fd.mesh.rectangle_mesh()` defaults to `nx=ny=11` → **121 nodes, 100 `quad4` elements**" (verified run 2026-10-05, re-verified 2026-10-06).
+- **`elm_type`**: one of `tri3`/`tri6`/`quad4`/`quad8`/`quad9` (verified 2026-10-14) — `documentation/mesh.md:44`.
+- **Node sets are pre-created**: `bottom`, `top`, `left`, `right` (base row/column plus mid-side nodes for `quad8`), so boundary conditions attach directly: `pb.bc.add("Dirichlet", "left", ...)` — `documentation/mesh.md:44` — "it **pre-creates the node sets `bottom`, `top`, `left`, `right`** ... so `pb.bc.add(\"Dirichlet\", \"left\", ...)` works directly" (confirmed against source `mesh/simple.py:162-199`; `log.md:6`, session 2026-10-16: "confirmed against source ... that rectangle_mesh pre-creates node sets bottom/top/left/right (including quad8 mid-side nodes) and that quad element count = (nx-1)×(ny-1).").
+- **`name`**: names the mesh/region so `fd.Assembly.create(wf, "Domain", ...)` can reference it by name — `concepts/nonlinear-problem.md:88-91` shows `name="Domain"` then `fd.Assembly.create(wf, "Domain", name="Assembling")`.
+
+### Minimal working example (verified on fedoo 1.0.1)
+
+```python
+import fedoo as fd
+
+space = fd.ModelingSpace("2D")
+U = space.new_variable("U")
+dU_dX = space.derivative("U", "X")
+dU_dY = space.derivative("U", "Y")
+wf = fd.WeakForm(dU_dX.virtual * dU_dX + dU_dY.virtual * dU_dY,
+                 name="Poisson Equation")
+
+mesh = fd.mesh.rectangle_mesh()          # 121 nodes, 100 quad4 elements
+fd.Assembly.create(wf, mesh, name="assembly")
+pb = fd.problem.Linear("assembly")
+pb.bc.add("Dirichlet", "left", "U", 0)
+pb.bc.add("Dirichlet", "right", "U", 1)
+pb.solve()
+```
+
+- `concepts/user-weakform.md:54` — "`mesh = fd.mesh.rectangle_mesh()          # 121 nodes, 100 quad4 elements`"; evidence at `concepts/user-weakform.md:67-69`: "Verified by running ... (`Exemples_fedoo/01-simple/poison_eq.py`) on fedoo 1.0.1: `rectangle_mesh()` = 121 nodes / 100 elements, solution `U` min 0.0 / max 1.0. Signatures read from the installed package (`inspect.signature` on `fd.WeakForm`, `fd.ModelingSpace.*`, `fd.mesh.rectangle_mesh`)."
+
+### Verified call examples with real dimensions
+
+- `concepts/nonlinear-problem.md:88-90` — `mesh = fd.mesh.rectangle_mesh(nx=41, ny=21, x_min=0, x_max=L, y_min=0, y_max=h, elm_type="quad4", name="Domain")` with `L, h = 16.0, 2.0` (plastic-bending example, PASSES on fedoo 1.0.1).
+- `examples/disk-rectangle-contact.md:42` — "`fd.mesh.rectangle_mesh(nx=11, ny=21, x_min=0, x_max=L, y_min=0, y_max=h, elm_type="quad4", name="Domain")`".
+- Positional form also works: `examples/tube-compression-ipc.md:36` — "`fd.mesh.rectangle_mesh(5, 240, 23, 25, 0, 180)` — 5×240 **nodes**" → verified 1200 nodes / 956 `quad4` / 3824 Gauss points (`documentation/mesh.md:127`).
+
+### Related / alternatives (from the same bundle)
+
+- **3D box**: `fd.mesh.box_mesh` (`nx, ny, nz` are node counts) — `documentation/mesh.md:45`.
+- **Lower-level fallback**: "`rectangle_mesh` is the preferred structured/mapped quad generator for a rectangle; `structured_mesh_2D` is the lower-level fallback for non-rectangular patches" — `log.md:8` (2026-10-16 session decision, aligned with the generator table at `documentation/mesh.md:51` listing `structured_mesh_2D` / `generate_nodes` as "generic structured 2D mesh / node generation").
+- If the mesh field is needed: `mesh.nodes` holds coordinates (no `.points`), `n_elements` (not `n_elms`) — `documentation/mesh.md:119-121`.

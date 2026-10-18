@@ -1,0 +1,202 @@
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_fedoo\okf (index.md 2026-10-15, log.md 2026-10-16)
+
+## How to create a ModelingSpace for 2D plane and 3D problems in fedoo
+
+The single constructor `fd.ModelingSpace(dimension, name='Main')` is the entry point for every fedoo problem (built-in weak forms or user-defined weak forms). The `dimension` argument is the only thing you change to switch between 2D and 3D. The string values used in the bundled examples/concepts are: `"2D"`, `"2Dplane"`, `"2Dstress"`, `"2Daxi"`, and `"3D"`.
+
+### Constructor + variable/derivative API (exact 1.0.1 signatures)
+
+From the durable concept that pins the signatures against the installed fedoo 1.0.1 package:
+
+```
+| Object | Signature |
+|---|---|
+| `fd.ModelingSpace` | `ModelingSpace(dimension, name='Main')` |
+| `ModelingSpace.new_variable` | `new_variable(name)` |
+| `ModelingSpace.derivative` | `derivative(u, x=0, ordre=1, decentrement=0, vir=0)` |
+| `fd.WeakForm` | `WeakForm(weak_equation, name='', space=None)` |
+```
+
+> - `dimension` is `"2D"`/`"3D"` (or an integer); a 2D space carries the
+>   coordinates `X`, `Y` by default.
+> - In `derivative(u, x, ...)`, `u` is the variable name and `x` the
+>   coordinate (`"X"`/`"Y"`).
+
+Cite: `concepts/user-weakform.md:24-36`
+
+### The 8-step quick_start workflow (where ModelingSpace sits)
+
+The documentation index maps the ModelingSpace step to the quick-start guide:
+
+> * [quick_start.html](../../Main_documentation_fedoo/quick_start.html) - 8-step
+>   workflow: import, ModelingSpace, mesh, weak forms, Assembly, Problem +
+>   solver, solve, post-process.
+
+Cite: `documentation/index.md:25-27`
+
+And the public API surface exported by `fd` includes `fd.ModelingSpace`:
+
+> * `fedoo/__init__.py` - public API surface (`fd.Mesh`, `fd.Assembly`,
+>   `fd.WeakForm`, `fd.Problem`, `fd.DataSet`, `fd.MPC`, `fd.ListBC`,
+>   `fd.ModelingSpace`, `fd.constitutivelaw`, `fd.weakform`, `fd.problem`,
+>   `fd.time`, `fd.mesh`, `fd.constraint`, `fd.read_data`, `fd.get_config`).
+
+Cite: `documentation/index.md:78`
+
+### 2D plane — built-in solid workflow (StressEquilibrium)
+
+Verified 2D recipe from `Exemples_fedoo/plasticity/2DplasticBending.py` (PASSES on fedoo 1.0.1). Shows both 2D plane variants (`"2Dplane"` for plane strain, `"2Dstress"` for plane stress) and the surrounding mesh/weakform/assembly chain:
+
+```python
+import fedoo as fd
+import numpy as np
+
+fd.ModelingSpace("2Dplane")                    # or "2Dstress" for plane stress
+
+L, h = 16.0, 2.0
+mesh = fd.mesh.rectangle_mesh(nx=41, ny=21, x_min=0, x_max=L,
+                              y_min=0, y_max=h,
+                              elm_type="quad4", name="Domain")
+
+E, nu = 200e3, 0.3
+Re, k, m = 300.0, 1000.0, 0.25                 # sigma = k*eps_p**m
+material = fd.constitutivelaw.Simcoon(
+    "EPICP", np.array([E, nu, alpha, Re, k, m]), name="ConstitutiveLaw")
+
+wf = fd.weakform.StressEquilibrium("ConstitutiveLaw", nlgeom=True)
+
+assemb = fd.Assembly.create(wf, "Domain", name="Assembling")
+pb = fd.problem.NonLinear("Assembling")
+```
+
+Cite: `concepts/nonlinear-problem.md:78-100`
+
+Other 2D plane-space examples confirming the string values in use:
+
+> - `fd.ModelingSpace("2D")` — plane strain.
+
+Cite: `examples/indentation-2d.md:45`
+
+> - `fd.ModelingSpace("2Dstress")` — plane-stress 2D space.
+
+Cite: `examples/periodic-bc-2d.md:33`
+
+> - `fd.ModelingSpace("2D")` — plane-strain 2D space.
+
+Cite: `examples/pressurized-pipe.md:26`
+
+> - `fd.ModelingSpace("2D")` — plane strain.
+
+Cite: `examples/rigid-tie.md:32`
+
+> - `fd.ModelingSpace("2Daxi")` — 2D axisymmetric space.
+
+Cite: `examples/tube-compression.md:27`
+
+### 2D — user-defined weak form (Poisson)
+
+The minimal 2D user-equation workflow uses `"2D"` and shows the `new_variable` / `derivative` / `.virtual` / `WeakForm` chain you need when not using a built-in weak form:
+
+```python
+import fedoo as fd
+
+space = fd.ModelingSpace("2D")
+U = space.new_variable("U")
+
+dU_dX = space.derivative("U", "X")
+dU_dY = space.derivative("U", "Y")
+wf = fd.WeakForm(dU_dX.virtual * dU_dX + dU_dY.virtual * dU_dY,
+                 name="Poisson Equation")
+
+mesh = fd.mesh.rectangle_mesh()          # 121 nodes, 100 quad4 elements
+fd.Assembly.create(wf, mesh, name="assembly")
+pb = fd.problem.Linear("assembly")
+pb.bc.add("Dirichlet", "left", "U", 0)
+pb.bc.add("Dirichlet", "right", "U", 1)
+pb.solve()
+```
+
+Cite: `concepts/user-weakform.md:44-60`
+
+The workflow steps the concept enumerates:
+
+```
+1. Create a `ModelingSpace` and declare each physical field as a variable.
+2. Build differential operators with `space.derivative(...)` /
+   `space.variable(...)` and combine them with `+`, `-`, `*`.
+3. Mark the test function with the `.virtual` attribute.
+4. Wrap the expression in `fd.WeakForm(...)`, then assemble and solve as usual.
+```
+
+Cite: `concepts/user-weakform.md:14-19`
+
+### 3D — built-in solid workflow
+
+Verified 3D example from `Exemples_fedoo/01-simple/I_shape_beam_bending.py` (PASSES on fedoo 1.0.1):
+
+> - 3D linear static problem: `fd.ModelingSpace("3D")`,
+>   `ElasticIsotrop(200e3, 0.3)`, `weakform.StressEquilibrium`,
+>   `fd.problem.Linear`; post-processing plots `Stress` `XX` at nodes with
+>   `res.plot("Stress", "XX", "Node", show_edges=False)`.
+
+Cite: `examples/i-shape-beam.md:38-42`
+
+And the 3D contact benchmark confirms the same pattern:
+
+```
+* `fd.ModelingSpace("3D")`.
+* `gmsh` Python API — sphere (`addSphere`) and plate (`addBox`) generated
+  in-process, written to `tempfile.gettempdir()/sphere_indent3d.msh` and
+  `plate_indent3d.msh`, read back with `fd.mesh.import_msh(path)`.
+* `fd.Mesh.stack(mesh_plate, mesh_sphere)` with element sets
+  `"plate"` / `"sphere"`.
+```
+
+Cite: `examples/indentation-3d.md:37-44`
+
+### 2D vs 3D — which string to pick (summary table from the bundle)
+
+| dimension arg | meaning | where it appears in the bundle |
+|---|---|---|
+| `"2D"` | 2D, coords X/Y (plane strain for `StressEquilibrium` per the examples) | `concepts/user-weakform.md:32-33`, `examples/poisson-equation.md:21`, `examples/indentation-2d.md:45`, `examples/pressurized-pipe.md:26`, `examples/rigid-tie.md:32`, `examples/self-contact.md:44`, `examples/westergaard-sinusoidal.md:28`, `examples/navier-stokes.md:61`, `examples/user-equations.md:22` |
+| `"2Dplane"` | 2D plane strain | `concepts/nonlinear-problem.md:85`, `examples/FE2.md:16`, `examples/incompressibility-comparison.md:38` |
+| `"2Dstress"` | 2D plane stress | `concepts/nonlinear-problem.md:85`, `examples/periodic-bc-2d.md:33`, `examples/plate-with-hole.md:14`, `examples/multi-mesh.md:40`, `examples/broberg2d.md:33` |
+| `"2Daxi"` | 2D axisymmetric | `examples/tube-compression.md:27`, `examples/hertz-axisymmetric.md:26`, `examples/models-axisymmetric.md:14`, `examples/tube-compression-ipc.md:35` |
+| `"3D"` | 3D (X/Y/Z) | `concepts/user-weakform.md:32-33`, `examples/indentation-3d.md:37`, `examples/i-shape-beam.md:38`, `examples/shell-elements.md:39`, `examples/spherical-shell.md:29`, `examples/modal-analysis.md:28`, `examples/rigid-body.md:21`, `examples/punch-indentation.md:30`, `examples/ogc-indentation-3d.md:43`, `examples/poromechanics.md:18`, `examples/FE2.md:16` (micro space) |
+
+Note from the FE2 concept: the "plane stress" comment in that example's script is wrong — `2Dplane` is plane strain.
+
+> - Note: the "plane stress" comment in the script is wrong — `2Dplane` is
+>   plane strain.
+
+Cite: `examples/FE2.md:49-50`
+
+### Practical gotchas the bundle flags
+
+- A 2D space carries `X` and `Y` by default (per the `derivative` signature line), so for 2D user weak forms you differentiate on `"X"` / `"Y"`.
+- For `StressEquilibrium` the `space` argument can be passed explicitly if you have multiple spaces (e.g. FE2 macro/micro), otherwise the default space is used:
+
+```
+fd.weakform.StressEquilibrium(
+    constitutivelaw, incompressibility=None, convert_tangent=True,
+    name="", nlgeom=None, space=None)
+```
+
+Cite: `concepts/incompressibility-methods.md:16-19`
+
+- Rigid-body suppression differs by dimension: 2D needs 3 DOF fixed (e.g. `Disp=0` on one node + `DispY=0` on another), 3D needs 6. The 2D recipe comment confirms this:
+
+```python
+pb.bc.add("Dirichlet", bl, "Disp", 0)           # remove 3 rigid modes in 2D
+pb.bc.add("Dirichlet", br, "DispY", 0)
+```
+
+Cite: `concepts/nonlinear-problem.md:99-101`
+
+- Plate/shell weak forms require a 3D ModelingSpace even when the geometry is 2D:
+
+```
+- `fd.ModelingSpace("3D")` - required before assembling plate/shell weak forms.
+```
+
+Cite: `examples/spherical-shell.md:29`

@@ -1,0 +1,69 @@
+OKF bundles: C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_fedoo\okf (index.md 2026-10-15, log.md 2026-10-16)
+
+## What is `fd.weakform.StressEquilibrium` (the weak form) for?
+
+It is the **mechanical equilibrium weak form for solids** — the solid-mechanics problem you assemble and solve with an `Assembly` and a `Linear`/`NonLinear` problem (its sibling options `incompressibility`/`nlgeom` select volumetric-locking treatment and geometric nonlinearity respectively).
+
+Exact signature (fedoo 1.0.1), cited `concepts/stress-equilibrium-nlgeom.md` (frontmatter `resource: ../../Code_source_fedoo/fedoo/weakform/stress_equilibrium.py`):
+
+> ```python
+> fd.weakform.StressEquilibrium(
+>     constitutivelaw, incompressibility=None, convert_tangent=True,
+>     name="", nlgeom=None, space=None)
+> ```
+
+## What does the `nlgeom` parameter do?
+
+It **enables geometric nonlinearities (finite strain)** on the equilibrium weak form, choosing the kinematic formulation (updated vs total Lagrangian).
+
+Accepted values — cited `concepts/stress-equilibrium-nlgeom.md` ("# `nlgeom` values"):
+
+> - `nlgeom=None` (default) — small-displacement / linear kinematics.
+> - `nlgeom=True` — activate geometrical nonlinearities using the **updated Lagrangian** (UL) method. Equivalent to `nlgeom="UL"`.
+> - `nlgeom="UL"` — updated Lagrangian (same as `True`).
+> - `nlgeom="TL"` — total Lagrangian.
+>
+> The expected values are exactly `{True, 'UL', 'TL'}`.
+
+Behaviour / requirements — cited `concepts/stress-equilibrium-nlgeom.md` ("# Behaviour and requirements"):
+
+> - `nlgeom` is only meaningful inside a nonlinear problem
+>   (`fd.problem.NonLinear`, `fd.problem.NonLinearNewmark`); it has no effect on
+>   a linear problem.
+> - The finite-strain formulation **requires the external simcoon library** to be
+>   installed.
+> - When `nlgeom` is active the initial displacement is also considered and
+>   several corotational formulations may be selected through the `corate`
+>   attribute. Note `corate` is a **weakform attribute**
+>   (`StressEquilibrium.corate`), not a constitutive-law attribute: setting
+>   `corate` on the material object is a **no-op** in 1.0.1 (verified
+>   2026-10-07, `plasticity/torsion_test.py`).
+> - The consistent geometric stiffness is enabled automatically for finite-strain
+>   tangent conversion; set `geometric_stiffness` explicitly to override.
+
+Relationship with the problem's own `nlgeom` (fallback vs explicit weak-form value) — cited `concepts/nonlinear-problem.md` ("# Signature"):
+
+> - `nlgeom`: `False` by default — this is the **fallback** value: a weak form
+>   whose own `nlgeom` is `None` takes its setting from `problem.nlgeom`
+>   (see [StressEquilibrium nlgeom](/concepts/stress-equilibrium-nlgeom.md)).
+>   A weak form that sets `nlgeom` explicitly keeps that value.
+
+And the same concept's verified recipe note (cited `concepts/nonlinear-problem.md`, Notes):
+
+> - Geometric nonlinearity (`nlgeom=True` on the weak form) requires the
+>   external **simcoon** library; the EPICP law requires simcoon anyway.
+> - The example sets `nlgeom=True` on the **weak form** while the problem
+>   keeps its default `nlgeom=False`; the explicit weak-form value is the one
+>   in effect.
+> - Elastic law + `nlgeom=True` is already a nonlinear (geometric-only)
+>   problem — no plasticity needed for `fd.problem.NonLinear`; EPICP (or
+>   `ElastoPlasticity`) adds material nonlinearity.
+
+Verified run (confirms behaviour end-to-end) — cited `concepts/stress-equilibrium-nlgeom.md` ("# Verified behaviour"):
+
+> Running `Exemples_fedoo/01-simple/simple_cantilever_beam_3D_model_nlgeom.py`
+> on fedoo 1.0.1 (`StressEquilibrium("ElasticLaw", nlgeom=True)`,
+> `problem.NonLinear`, `pb.nlsolve(dt=0.2)`) converged in 5 adaptive time steps
+> for an imposed tip displacement `DispY = -500` mm.
+
+(Other weak forms share the same value set — e.g. `concepts/beam-weakform.md`: "`nlgeom` — same value set as `StressEquilibrium` (`None`/`True`/`"UL"`/`"TL"`)"; and the related `incompressibility` argument is documented separately in `concepts/incompressibility-methods.md`.)

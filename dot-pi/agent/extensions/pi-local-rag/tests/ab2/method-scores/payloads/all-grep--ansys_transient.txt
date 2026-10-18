@@ -1,0 +1,210 @@
+I have comprehensive coverage across all three source classes (guide, command reference, examples). I will now compile the payload.
+
+# Nonlinear Full Transient Dynamic Analysis in ANSYS Mechanical APDL
+
+## 0. Which analysis type / solution method to use
+
+- **Analysis type command: `ANTYPE,TRANS`** (or `ANTYPE,4`). `ANTYPE,TRANS or 4` — "Perform a transient analysis. Valid for all degrees of freedom." (Command Reference, `Ansys_Mechanical_APDL_Command_Reference.txt:8356` region, "TRANS or 4" entry).
+- **Use the FULL method, not mode superposition.** `TRNOPT,FULL` is the default method. The full method "uses the full system matrices to calculate the transient response (no matrix reduction). It is the more general method because it enables all types of nonlinearities to be included (plasticity, large deflections, large strain, and so on)." It accepts all load types (nodal forces, imposed displacements, element pressures/temperatures) and tabular BCs. (Structural Analysis Guide, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8129-8140` / §5.2.1.)
+  - The **mode-superposition method (`TRNOPT,MSUP`) is NOT usable here** — it "requires the time step to remain constant throughout the transient, so automatic time stepping is not allowed" and "**Nonlinearities are not allowed**." (§5.2.2, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8155-8165`)
+- **Activate large-deflection effects with `NLGEOM,ON`.** "If you are including nonlinearities… Issue the `NLGEOM,ON` command to activate large-deflection effects." (§8.3.4/8.4.1.1, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:13056-13076`). When choosing analysis controls in the Solution Controls dialog, "Select **Large Displacement Transient** if you expect large deflections… or large strains." (§5.3.3.2, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8331-8334`)
+- `TRNOPT` syntax (Command Reference, `Ansys_Mechanical_APDL_Command_Reference.txt:84843`):
+  `TRNOPT,Method,MAXMODE,InitialAcc,MINMODE,MCFwrite,TINTOPT,VAout,DMPSFreq,EngCalc,MCkey`
+  - `Method`: `FULL` (default) or `MSUP`
+  - `InitialAcc`: `INIL` — "Calculate initial acceleration for a full transient analysis using the lumped mass matrix" (blank = not calculated)
+  - `TINTOPT`: `NMK` or `0` (Newmark, default), `HHT` or `1` (HHT — "valid only for the full transient method")
+
+## 1. Setting up the analysis (procedural steps)
+
+The 11-step procedure for a full transient dynamic analysis (§5.3, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8181-8196`):
+1. Build the Model  2. Establish Initial Conditions  3. Set Solution Controls  4. Set Additional Solution Options  5. Apply the Loads  6. Save the Load Configuration for the Current Load Step  7. Repeat Steps 3-6 for Each Load Step  8. Save a Backup Copy of the Database  9. Start the Transient Solution  10. Exit the Solution Processor  11. Review the Results
+
+Model requirements (§5.3.1, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8197-8215`): both linear and nonlinear elements may be used; **both Young's modulus (EX) and density (DENS) must be defined**; damping may be element/material/proportional. Mesh fine enough to resolve the highest mode of interest (≥ ~20 elements per wavelength for wave propagation).
+
+The dedicated **nonlinear transient procedure** (§8.8, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:14454-14520`) states the additional points:
+- Build the model as for a nonlinear static analysis, but **include mass density `MP,DENS`** if time-integration effects are used; you may also define material-dependent structural damping (`MP,BETD, MP,ALPD, TB,SDAMP,,,,BETD, or TB,SDAMP,,,,ALPD`).
+- Specify analysis type/options as for nonlinear static: **New Analysis or Restart (`ANTYPE`), Analysis Type: Transient (`ANTYPE`), Large Deformation Effects (`NLGEOM`)**.
+- "In a nonlinear transient analysis, **time must be greater than zero**."
+- "For a nonlinear transient analysis, **you must specify whether you want stepped or ramped loads (`KBC`)**."
+- Dynamics options: alpha/beta damping (`ALPHAD`/`BETAD`), time-integration effects (`TIMINT`), transient integration parameters (`TINTP`).
+- Steps: write each load step (`LSWRITE`), save database (`SAVE`), start solution (`LSSOLVE`), exit (`FINISH`).
+
+**Key nonlinear-transient note (§8.3.5, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:13036-13041`):** "The procedure for analyzing nonlinear transient behavior is similar to that used for nonlinear static behavior: you apply the load in incremental steps, and the program performs equilibrium iterations at each step. The main difference… is that **time-integration effects can be activated**… 'time' always represents actual chronology. The **automatic time-stepping and bisection feature is also applicable** for transient analyses."
+
+**Bisection / auto time-stepping (§8.3 area, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:12984-12995`):** "Automatic time-stepping adjusts the time-step size as needed… **Bisection**… cuts a time-step size in half whenever equilibrium iterations fail to converge and automatically restart from the last converged substep."
+
+## 2. Controlling the time stepping
+
+Time is controlled by these load-step options (per-load-step; see §5.3.3.2, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8331-8344`):
+
+- **`TIME`** — end time of the load step. "Time at the end of the load step." For full transient: "the command's default behavior does not apply. **You must specify a time for each load step and it must be greater than the time at the end of the prior load step**." Must be positive, nonzero, monotonically increasing. (Command Reference, `Ansys_Mechanical_APDL_Command_Reference.txt:84253-84276`)
+- **`DELTIM,DTIME,DTMIN,DTMAX,Carry,ForceKey`** — "Specifies the time step sizes to be used for the current load step." `DTIME` = time step size (if auto time stepping on, it is the *starting* substep); `DTMIN` = minimum time step; `DTMAX` = maximum time step; `Carry` = `OFF`/`ON` (carry over final time step from previous load step). (Command Reference, `Ansys_Mechanical_APDL_Command_Reference.txt:22055-22124`). Note: "Use consistent values for DTIME and TIME" (e.g., 10 increments over 1.0 → `DELTIM,0.1` + `TIME,1.0`).
+- **`NSUBST,NSBSTP,NSBMX,NSBMN,Carry`** — "Specifies the number of substeps to be taken this load step." `NSBSTP` = number of substeps (time step size; first substep if auto); `NSBMX` = max substeps (= min time step); `NSBMN` = min substeps (= max time step). "It is recommended that all fields of this command be specified." (Command Reference, `Ansys_Mechanical_APDL_Command_Reference.txt:54697-54747`)
+- **`AUTOTS,Key`** — `OFF` / `ON` (default) / `AUTO`. "Specifies whether to use automatic time stepping or load stepping. If `Key = ON`, both **time step prediction and time step bisection** will be used." (Command Reference, `Ansys_Mechanical_APDL_Command_Reference.txt:9983-10010`)
+- **`KBC,KEY`** — ramped vs stepped: `0` = "Loads are linearly interpolated (ramped)…" (default), `1` = "Loads are step changed (stepped) at the first substep…" Note: "The loading is **step-applied** for transient analysis with transient effects included (`ANTYPE,TRANS` and `TIMINT,ON`)" — so for a fast load you generally want to set KBC explicitly. For large loads, stepped loading "is sometimes difficult to obtain successful convergence with stepped loading in a nonlinear transient problem." (Command Reference, `Ansys_Mechanical_APDL_Command_Reference.txt:42256-42325`)
+- **`MIDTOL,KEY,TOLERB,RESFQ`** — midstep residual criterion. `KEY` ON/OFF (ON default); `TOLERB` default = 100× CNVTOL TOLER; suggested ranges: 1–10× for high accuracy, 10–100× medium, >100× low accuracy; "If the analysis includes contact or rapidly varying loads, a smaller value of TOLERB should be used if high frequency response is important." `RESFQ` ON enables response-frequency-based auto stepping. (Command Reference, `Ansys_Mechanical_APDL_Command_Reference.txt:47930-47995`)
+
+**Time-step sizing guidelines (§5.6.1, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:9155-9260`):**
+- **Resolve response frequency** (Newmark): ~20 points/cycle of the highest frequency of interest → **`ITS = 1/(20f)`**. (Same guidance for HHT; HHT is more accurate for equal ITS.)
+- **Resolve the load-time curve**: stepped loads may need ITS as small as **1/180 f** to follow the step change.
+- **Resolve contact frequency** (impact): **N ≥ 30 points/cycle** for elastic impact (N ≥ 7 for mode-superposition).
+- **Resolve wave propagation** and **nonlinearities** (stiffening structures excite higher-frequency modes).
+- **Avoid exceedingly small time steps**, especially for initial conditions (< ~10⁻¹⁰ on a unity time scale can cause numerical difficulties).
+
+**Automatic time stepping caveats (§5.6.2, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:9261-9283`):** beneficial for reducing substeps and enabling bisection recovery, but can be harmful for (a) localized dynamic behavior, (b) constantly excited problems (e.g., seismic), (c) rigid-body/kinematics problems.
+
+## 3. Transient integration (method + parameters)
+
+- **`TIMINT,Key,Lab`** — turns on/off transient (inertia/damping) effects. `OFF` = "No transient effects (static or steady-state)"; `ON` = "Include transient (mass or inertia) effects." **Default ON for `ANTYPE,TRANS`**. "Transient initial conditions are introduced at the load step having Key = ON." (Command Reference, `Ansys_Mechanical_APDL_Command_Reference.txt:84307-84345`). Turn OFF only for the initial static/initial-condition load step.
+- **Time-integration method = `TRNOPT` `TINTOPT` field** (or the Transient Tab): "Select the time-integration method, Newmark or HHT (`TRNOPT`)". **Default is Newmark**; `HHT` is "valid only for the full transient method." (§5.3.3.3 Table 5.1, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8358-8400`)
+- **`TINTP,GAMMA,ALPHA,DELTA,THETA,OSLM,TOL,OSLM2,--,AVSMOOTH,ALPHAF,ALPHAM`** — transient integration parameters. (Command Reference, `Ansys_Mechanical_APDL_Command_Reference.txt:84409-84476`)
+  - `GAMMA` = "Amplitude decay factor for 2nd order transient integration… **Defaults to 0.005**." You may instead give an **application label**: `IMPA` (impact), `HISP` (high speed), `MOSP` (moderate speed), `LOSP` (low speed), `QUAS` (quasi-static).
+  - `ALPHA` (default 0.2525), `DELTA` (default 0.5050), `ALPHAF` (HHT force/damping, default 0.005), `ALPHAM` (HHT inertial, default 0.0) used only if GAMMA is blank.
+  - "For a full structural transient analysis, you may choose between the Newmark and HHT time integration methods… if GAMMA is input and the integration parameters ALPHA, DELTA, ALPHAF, ALPHAM are left blank, the program calculates the integration parameters… for the unconditional stability and second order accuracy… these parameters should satisfy a specific relationship."
+- **Application-based settings (§5.6.3, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:9285-9355`)** — for a **fast, high-frequency load** the relevant choices are:
+  - `TINTP,IMPA` — impact, GAMMA = 0 (no numerical dissipation)
+  - `TINTP,HISP` — high-speed, GAMMA = 0.005 (small dissipation) — *"recommended… analyzing high frequency vibrations in a structure; and studying the wave propagation in a structure during impact"*
+  - `TINTP,MOSP` — moderate speed, GAMMA = 0.1 (moderate dissipation, "can be used for most transient dynamic simulations")
+  - `TINTP,LOSP` — low speed, GAMMA = 0.414 (high dissipation; allows 1 point/cycle)
+  - `TINTP,QUAS` — quasi-static (backward Euler)
+- **Damping**: `ALPHAD` (mass) and `BETAD` (stiffness) multipliers, or material forms `MP,ALPD`/`MP,BETD`/`TB,SDAMP,,,,ALPD`/`TB,SDAMP,,,,BETD`; element damping (e.g., COMBIN14). `ALPHAD` syntax: `ALPHAD,VALUE,Auto-adjust,Energy Ratio` (supports adaptive mass-proportional damping). Note "the constant material damping coefficient (MP,DMPS) is not applicable in transient analysis unless a frequency for the calculation of equivalent viscous damping is specified (DMPSFreq on TRNOPT…)." For nonlinear analysis "use BETAD with care" because stiffness changes drastically. (§5.3.3.4.1.2 & §8.8.2, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8425-8455` & `:14496-14508`)
+- **Mass matrix**: `LUMPM` for lumped-mass formulation (recommended for slender/thin "skinny" structures). (§5.3.3.4.1.3, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8460-8470`)
+- **Prestress**: `PSTRES,ON` (requires element files from a prior static/transient analysis). (§5.3.3.4.1.1, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8415-8425`)
+
+## 4. Initial conditions
+
+A full transient analysis "requires either two sets of initial conditions… : initial displacement, initial velocity, and initial acceleration. **If no special action is taken, displacement, velocity, and acceleration are assumed to be zero.**" (§5.3.2, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8216-8245`)
+
+- **`IC,NODE,Lab,VALUE,VALUE2,NEND,NINC,LSIC`** — "Specifies initial conditions at nodes." (Command Reference, `Ansys_Mechanical_APDL_Command_Reference.txt:40507-40595`)
+  - Structural DOF labels: `UX, UY, UZ` (displacements); `ROTX, ROTY, ROTZ` (rotations); velocities `VELX, VELY, VELZ` (translational), `OMGX, OMGY, OMGZ` (rotational); accelerations `ACCX, ACCY, ACCZ` (translational), `DMGX, DMGY, DMGZ` (rotational). **Velocity and acceleration ICs are NOT included with `Lab = ALL`** — specify them explicitly.
+  - "For the transient, the initial value is specified at the **beginning of the first load step, that is, at time = 0.0**."
+  - `LSIC` field: "To apply the initial condition at a load step other than the first step… this option is only valid for the static and full transient (`TRNOPT,FULL`) analysis type."
+  - Define **consistent** initial conditions at every unconstrained DOF. "After a solution has been performed, the specified initial conditions are overwritten by the actual solution."
+- **`ICROTATE`** — specifies initial velocity as rotation about an axis + translation; "the velocities prescribed by the ICROTATE command appear as IC commands." (§5.3.2.1, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8246-8262`)
+- **Nonzero initial displacement + velocity via ramping** (§5.3.2, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8263-8289`), because `IC` supports only one condition per DOF:
+  ```
+  TIMINT,OFF               ! Time integration effects off
+  D,ALL,UY,1.0             ! Initial displacement = 1.0
+  TIME,.4                  ! Initial velocity = 1.0/0.4 = 2.5
+  SOLVE
+  DDELE,ALL,UY             ! Remove imposed displacements
+  TIMINT,ON                ! Time integration effects on
+  ```
+- First load step is typically used to establish initial conditions; "In a nonlinear transient analysis, **time must be greater than zero**" and the initial-condition step should be run with `TIMINT,OFF` and be converged. (§8.8.2, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:14490-14500`)
+
+## 5. Loading and load steps (fast time-varying load)
+
+- Loads applicable in static analysis also apply; **acceleration loads** can additionally be applied in transient (§5.3.4, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8472-8495`). **Time-dependent loads/BCs** can be given as one-dimensional **TABLE** array parameters ("Applying Loads via Tabular Input").
+- **Best practice for support motion** (§5.3.4): "It is recommended that you use **acceleration input** to define support motion when applicable (using the tabular array parameter definition on the `D,,ACC` or `ACEL` command). A displacement input (`D,,U`) is likely to show numerical noise, because it implies a discontinuity in acceleration… numerical damping (GAMMA on TINTP) can be used to improve the acceleration and force results."
+- Divide the load-vs-time curve into **load steps** (one per "corner"); each step specifies load values + time + options (KBC, AUTOTS, etc.), written with **`LSWRITE`**. (§5.3.5–5.3.6, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8495-8527`)
+- Per load step you may reset: "TIMINT, TINTP, ALPHAD, BETAD, MP,ALPD, MP,BETD, TIME, KBC, NSUBST, DELTIM, AUTOTS, NEQIT, CNVTOL, PRED, LNSRCH, CRPLIM, NCVS, CUTCONTROL, OUTPR, OUTRES, ERESX, and RESCONTROL."
+- Solve multiple load steps with **`LSSOLVE,LSMIN,LSMAX,LSINC`** (reads/solves `Jobname.Sn` files written by LSWRITE; invokes `LSSOLVE.MAC`). (Command Reference, `Ansys_Mechanical_APDL_Command_Reference.txt:46398-46414`)
+
+## 6. Results output and postprocessing
+
+- **`OUTRES,Item,Freq,Cname,--,NSVAR,DSUBres`** — "Controls the solution-result data written to the database." (Command Reference, `Ansys_Mechanical_APDL_Command_Reference.txt:56596-56705`)
+  - Relevant items: `ALL` (all except LOCI/SVAR/NAR, default); `NSOL` (nodal DOF); `RSOL` (reactions); **`V`** = "Nodal velocity (applicable to structural transient analysis only)"; **`A`** = "Nodal acceleration (applicable to structural transient analysis only)"; `ESOL` and its sub-items (NLOAD, STRS, EPEL, EPPL, VENG, MISC, etc.).
+  - **Caution** (§5.3.3.2, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8342-8355`): "**By default, only the last substep (time-point) is written to the results file (Jobname.rst) in a full transient dynamic analysis. To write all substeps, set the Frequency so that it writes all of the substeps**" — i.e., `OUTRES,ALL,ALL`.
+  - The nonlinear example uses `OUTRES,ALL,ALL` ("Results for every substep written to database", §8.8.4, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:14515`).
+  - For energy/damping calculations "the numerical integration for damping energy and work are consistent only if solution data are written to the database for every substep (`OUTRES,ALL,ALL`, `OUTRES,ESOL,ALL`, or `OUTRES,VENG,ALL`)." (`TRNOPT` Notes, `Ansys_Mechanical_APDL_Command_Reference.txt:84920`)
+- **Convergence monitoring**: `NLHIST` writes real-time tracked results to `Jobname.nlh` (nodal data every converged substep; element nodal data per OUTRES setting). (§5.3.3.4, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8405-8414`)
+- **POST26 (time-history)**: define variables with `NSOL` (nodal), `ESOL` (element), `RFORCE`, `FORCE`, `SOLU`; graph/list with `PLVAR` / `PRVAR,EXTREM`. (`SOLU,2,CNVG` and `SOLU,3,FOCV` check convergence.) (§5.3.10.3 & §8.8.4, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8548-8575` & `:14525-14540`)
+- **POST1 (general)**: read a set with `SET` (by load step/substep or time), then `PLDISP`, `PLNSOL`, `PRRSOL`, `NSORT`, `PRNSOL`, `PRERR` (global percent error — mesh adequacy). "If you specify a time for which no results are available, the results… will be a linear interpolation between the two nearest time points." (§5.3.10.5 & §8.8.3, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8575-8590` & `:14513-14520`)
+
+## 7. Reference command examples
+
+**Linear full-transient skeleton (§5.3.11, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:8592-8630`):**
+```
+/SOLU
+ANTYPE,TRANS        ! Transient analysis
+TRNOPT,FULL         ! Full method
+D,...               ! Constraints
+F,...               ! Loads
+ALPHAD,...          ! Mass damping
+BETAD,...           ! Stiffness damping
+KBC,...             ! Ramped or stepped loads
+TIME,...            ! Time at end of load step
+AUTOTS,ON           ! Auto time stepping
+DELTIM,...          ! Time step size
+OUTRES,...          ! Results file data options
+LSWRITE             ! Write first load step
+! ...loads/time for 2nd load step...
+LSWRITE
+SAVE
+LSSOLVE,1,2         ! Initiate multiple load step solution
+FINISH
+```
+
+**Nonlinear full-transient (large deflection) — §8.8.4, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:14520-14545`:**
+```
+/SOLU
+ANTYPE,TRANS
+! TRNOPT,FULL by default
+! --- Establish initial conditions as in linear full transient analysis ---
+LSWRITE                 ! Initial-condition load step
+NLGEOM,ON               ! Nonlinear geometric effects (large deformations)
+! NROPT=AUTO by default: Program chooses appropriate Newton-Raphson options
+! Loads:
+F,...
+D,...
+! Load Step Options:
+TIME,...                ! TIME at end of load step
+DELTIM,...              ! Time-step controls (starting, min, max)
+AUTOTS,ON               ! Automatic time-stepping, including bisection
+! KBC=0 by default (ramped loading)
+! Dynamic Options:
+ALPHAD,...              ! Mass damping
+TIMINT,ON               ! TIMINT,ON by default, unless turned OFF for IC step
+! Nonlinear Options:
+CNVTOL,...              ! Convergence criteria
+NCNV,,,...              ! Nonconvergence termination controls
+PRED,ON                 ! Predictor ON
+OUTRES,ALL,ALL          ! Results for every substep written to database
+LSWRITE                 ! First "real" transient load step
+! Additional load steps, as needed
+LSSOLVE,1,3             ! Initiate multiple l.s. solution
+SAVE
+FINISH
+```
+
+**Real showcase case — nonlinear full transient, large deflection, HHT, fixed stepping (Technology Showcase, "Transient Dynamic Analysis of a Digger-Arm Assembly", `ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt:13302-13330` / tech-demo guide `:13240`-region):**
+```
+/solu
+antype,4                 ! transient analysis
+nlgeom,on                ! activate large-deformation effects
+trnopt,full,,,,,hht      ! HHT time-integration method
+tintp,0.1                ! numerical damping (GAMMA=0.1)
+autots,off               ! automatic time-stepping disabled
+deltim,0.1,0.1,0.1       ! set time increments
+time,10.                 ! set total time
+timint,on                ! activate time-integration effects
+outres,all,all           ! output all results at all time points
+solve                    ! solve for 1st load step
+time, 20.
+solve                    ! solve for 2nd load step
+time, 30.
+solve                    ! solve for 3rd load step
+finish
+```
+(Notes from that example: "A default numerical damping of 0.1 is set (`TINTP`), and the **HHT time-integration method is selected (`TRNOPT`)**"; "In general, **automatic time-stepping schemes are preferred over fixed-time stepping**, as the program is allowed to cut back when the problem does not converge…"; 3 load steps × 10 s = 30 s; acceleration loading via `ACEL` with a table.)
+
+**Verification-manual cases relevant to this setup (§5.7, `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt:9357-9470`):** VM9 (large lateral deflection of springs), VM40 (large deflection and rotation of a pinned beam), VM65 (ball impacting flexible surface), VM71 (spring-mass-damping), VM74/75 (impulsive / step excitation), VM80 (plastic response to suddenly applied force), VM91 (large rotation of swinging pendulum) — all good benchmarks for nonlinear full-transient + large deflection.
+
+## 8. Recommended recipe for a fast time-varying load with large deflections
+
+1. Build model: nonlinear elements as needed; define `EX` **and `DENS`**; fine mesh for high modes/wave propagation.
+2. `/SOLU`
+3. `ANTYPE,TRANS`
+4. `TRNOPT,FULL` (default) with `TINTOPT` `HHT` or `NMK` (HHT is generally more accurate for equal ITS and is the recommended choice for high-frequency/fast loads — see showcase example).
+5. `NLGEOM,ON` (large deflection/large strain).
+6. First load step: establish initial conditions (`IC` for displacements/velocities/accelerations, or the `TIMINT,OFF`+ramp trick; run with `TIMINT,OFF`, converged); `LSWRITE`.
+7. Real load steps: `TIMINT,ON`; set `KBC` (stepped `1` for truly fast/sharp loads, ramped `0` if convergence is hard); `ALPHAD`/`BETAD` damping; `TINTP` (e.g., `HISP`/`MOSP` or explicit `GAMMA`); `TIME`; `DELTIM,DTMIN,DTMAX` sized by **`1/(20 f_max)`** (down to ~1/180 f for sharp steps) with `AUTOTS,ON` for bisection; `MIDTOL` for the midstep residual; `CNVTOL`/`NCNV`; `OUTRES,ALL,ALL`. `LSWRITE` each.
+8. `SAVE` → `LSSOLVE,1,N` (or repeated `SOLVE`).
+9. Postprocess with `POST26` (`NSOL`/`ESOL`/`SOLU` + `PLVAR`/`PRVAR`) and `POST1` (`SET`/`PLDISP`/`PLNSOL`/`PRRSOL`).
+
+**Files consulted** (all under `C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\`):
+- `Main_documentation_ANSYS\ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt` — §5.1–5.7 (full transient procedure, IC, time stepping, application settings), §8.3–8.8 (nonlinear, large deflection, nonlinear transient procedure + examples).
+- `Main_documentation_ANSYS\Ansys_Mechanical_APDL_Command_Reference.txt` — `ANTYPE`, `TRNOPT`, `TINTP`, `TIMINT`, `TIME`, `DELTIM`, `NSUBST`, `AUTOTS`, `KBC`, `MIDTOL`, `IC`, `OUTRES`, `LSSOLVE`, `ALPHAD`.
+- `Exemples_ANSYS\ANSYS_Mechanical_APDL_Technology_Showcase_Example_Problems.txt` & `Ansys-mechanical-apdl-technology-demonstration-guide.txt` — "Transient Dynamic Analysis of a Digger-Arm Assembly" (nonlinear full transient, `NLGEOM,ON`, HHT, `TINTP,0.1`, `OUTRES,ALL,ALL`).
+
+Note: the `Doc_tech_fedoo` corpus (OpenFOAM/CFD) contains no content relevant to APDL transient dynamics and was excluded.

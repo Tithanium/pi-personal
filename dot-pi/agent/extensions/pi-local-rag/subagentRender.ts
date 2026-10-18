@@ -115,7 +115,7 @@ export function formatUsageStats(usage: UsageStats, model?: string): string {
  * reference does this at index.ts:946/978). The real pi `Theme.fg` reads
  * `this.fgAnsi`/`this.tokenAnsi`; a detached `theme.fg` throws
  * `Cannot read properties of undefined (reading 'tokenAnsi')` (theme.js:202)
- * and freezes the caller's render — the D-path widget defect fixed here.
+ * and freezes the caller's render — the G-path widget defect fixed here.
  */
 export function formatToolCall(
   toolName: string,
@@ -263,7 +263,7 @@ export function renderCallFrame(
   taskText: string,
   theme: FgTheme,
   scope: string = "user",
-  /** Optional one-line suffix after `[scope]` (D reports `model · thinking <level>`). */
+  /** Optional one-line suffix after `[scope]` (G reports `model · thinking <level>`). */
   meta?: string,
 ): Text {
   const preview = taskText ? (taskText.length > 60 ? `${taskText.slice(0, 60)}...` : taskText) : "...";

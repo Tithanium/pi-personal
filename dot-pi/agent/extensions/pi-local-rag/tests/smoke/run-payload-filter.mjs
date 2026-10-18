@@ -5,7 +5,7 @@
  * child's FINAL assistant message (goal v3 PART 5, task 3).
  *
  * Contract under test — `pickPayloadText` exported from spawnRagSubagent.ts
- * (D contract, index.ts subprocess comment: "its final message IS the
+ * (G contract, index.ts subprocess comment: "its final message IS the
  * injection payload", "UNRELATED" = the empty-payload edge):
  *
  *   F1/F1b  [thinking, text] final message        → the text part ONLY
@@ -83,7 +83,7 @@ if (typeof pickPayloadText === "function") {
   check("F1b final [text,thinking,toolCall] → text only, order-independent",
     r1b === PAYLOAD, JSON.stringify(String(r1b).slice(0, 80)));
 
-  // F2 — THE D-CONTRACT CASE: intermediate text must NOT win over a
+  // F2 — THE G-CONTRACT CASE: intermediate text must NOT win over a
   // thinking-only FINAL message (pre-fix `if (text) run.finalText = text`
   // leaked PREAMBLE here → into <rag-context>).
   const r2 = pickPayloadText([
@@ -93,7 +93,7 @@ if (typeof pickPayloadText === "function") {
   check("F2 [text(preamble), thinking-only FINAL] → empty (final message IS the payload)",
     r2 === "", r2 === "" ? undefined : `LEAKED ${JSON.stringify(String(r2).slice(0, 60))}`);
 
-  // F2b — plain-text final after a text preamble → final text wins (echoes D,
+  // F2b — plain-text final after a text preamble → final text wins (echoes G,
   // where turn 1-2 reasoning precedes the turn-3 payload text).
   const r2b = pickPayloadText([
     { role: "assistant", content: [{ type: "text", text: PREAMBLE }] },
@@ -149,7 +149,7 @@ if (typeof pickPayloadText === "function") {
       intermediate === PREAMBLE && run.finalText === "",
       JSON.stringify({ intermediate, final: run.finalText }));
 
-    // R2 — [text(preamble), text(final)] → final text (cwd echo of D turns,
+    // R2 — [text(preamble), text(final)] → final text (cwd echo of G turns,
     // where early preamble text precedes the payload text).
     const run2 = { finalText: "" };
     applyAssistantMessageEnd(run2, { role: "assistant", content: [{ type: "text", text: PREAMBLE }] });

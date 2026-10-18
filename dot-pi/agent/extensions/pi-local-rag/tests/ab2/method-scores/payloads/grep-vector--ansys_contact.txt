@@ -1,0 +1,256 @@
+I have everything needed. Let me compile the comprehensive payload.
+
+---
+
+# Surface-to-Surface Contact in ANSYS Mechanical APDL
+
+## Sub-ask 1: How to set up surface-to-surface contact between two bodies
+
+### The contact element family
+Surface-to-surface (S2S) contact is the "one-pass"/"two-pass" contact formulation built on a **contact element** overlaid on one body's exterior faces and a **target element** overlaid on the other. From the Contact Technology Guide:
+
+> "consisting of contact elements (CONTA172, CONTA174, CONTA175, or CONTA177) and a target surface"
+> `ANSYS_Mechanical_APDL_Contact_Technology_Guide.txt:659`
+
+For **3D** surface-to-surface contact the pair is **CONTA174 + TARGE170** (for 2D it is CONTA172 + TARGE169). `Main_documentation_ANSYS/ANSYS_Mechanical_APDL_Contact_Technology_Guide.txt:1791-1794`:
+
+> • CONTA172 (for 2D)
+> • CONTA174 (for 3D)
+> • CONTA175 (for 2- or 3D)
+> • CONTA177 (for 3D line)
+
+> "CONTA174: This is a 3D, 8-node, higher order quadrilateral element that can be located on the" surfaces. `...Guide.txt:1817`
+
+A pair is bound together by a **shared real constant number**:
+
+> "Use TARGE169 with CONTA172 or CONTA175 to define a 2D contact pair. For 3D contact pairs, use TARGE170 with CONTA174, CONTA175, or CONTA177. Each contact pair is identified via the same real constant number."
+> `...Guide.txt:1380-1382`
+
+### The 12 basic steps (verbatim workflow)
+`ANSYS_Mechanical_APDL_Contact_Technology_Guide.txt:1384-1396`:
+1. Create the model geometry and mesh
+2. Identify the contact pairs
+3. Designate contact and target surfaces
+4. Define the target surface
+5. Define the contact surface
+6. Set the element KEYOPTs and real constants
+7. Define/control the motion of the target surface (rigid-to-flexible only)
+8. Apply necessary boundary conditions
+9. Apply fluid-pressure-penetration loads
+10. Define solution options and load steps
+11. Solve the contact problem
+12. Review the results
+
+### Designating contact vs. target (asymmetric) — guidelines
+`...Guide.txt:1398-1410`:
+- Convex vs. flat/concave → **flat/concave is the target**
+- Fine mesh vs. coarse mesh → **fine mesh is contact, coarse mesh is target**
+- Stiffer vs. softer → **softer is contact, stiffer is target**
+- Higher-order vs. lower-order underlying → higher-order surface is contact (but for 3D node-to-surface the lower-order is contact)
+- Much larger surface → **larger is target**
+
+Symmetric ("two-pass") contact uses **KEYOPT(8)**: `...Guide.txt:1424-1445` —
+> "KEYOPT(8) = 0 (default) both pairs active... KEYOPT(8)=1 ... uses the same contact pair characteristics ... determined by averaging values from the two pairs. KEYOPT(8)=2 / =3 ... internally select which asymmetric pair to activate"
+
+### APDL setup commands (ESURF / ESURF approach)
+The canonical APDL pattern (from `Exemples_ANSYS/td-7/cam_shaft_assembly.dat:40-74`), showing element type, real constants, KEYOPTs, and the paired `ESURF` overlay:
+
+```
+et,3,CONTA174
+et,4,TARGE170
+r,3
+r,4
+! Settings for CONTACT174 element (element type 3)
+keyopt,3,2,0     ! Select penalty algorithm   (KEYOPT(2))
+keyopt,3,4,3     ! Location of contact detection point is on gauss points  (KEYOPT(4))
+keyopt,3,7,0     ! No predictions for contact time/load.
+keyopt,3,9,0     ! Include initial penetration/gap
+keyopt,3,10,2    ! Adjust contact stiffness each NR iteration  (KEYOPT(10))
+keyopt,3,12,0    ! Standard contact pair  (KEYOPT(12))
+!rmodif,3,3,1.   ! FKN
+!rmodif,3,12,0.  ! FKT
+
+! Settings for TARGET170 element (element type 4)
+keyopt,4,1,0     ! Lower order element
+keyopt,4,2,1     ! User specified boundary conditions
+
+cmsel,s,valve.cnt
+type,3
+real,3
+esln
+esurf            ! Generate contact elements overlaid on free faces
+cmsel,s,cam.tgt
+esln
+type,4
+real,3           ! Share same Real ID = 3 to make the contact pair
+esurf            ! Generate target elements overlaid on free faces
+```
+
+Key facts backing the commands:
+- "you will normally use the **ESURF** command to generate the target elements along the boundaries of an" underlying solid. `...Guide.txt:1445+`
+- Contact nodes on CONTA174 must be ordered continuously; detection at Gauss points uses the node numbering. `...Guide.txt:1875-1880`
+- The `R`/`RMORE` real constant set: R1,R2 define target geometry; FKN, FTOLN, PINB, PZER, CZER, TAUMAX, CNOF, FKOP, FKT, COHE, FACT, DC, SLTO, TNOP, etc. control contact. `...Guide.txt:2123-2160`.
+- `CNCHECK,AUTO` gets optimized KEYOPT/real-constant settings; `CNCHECK,DETAIL` lists them; `CNCHECK,RESET` resets to defaults. `...Guide.txt:2088-2098`.
+
+Concrete rigid-to-flexible example: `Exemples_ANSYS/td-17/impact_*.dat` use `et,2,TARGE170` (rigid wall) + `et,3,CONTA174` (bar contact surface) (`impact_elastic.dat:19-21`, `impact_plastic.dat:21-23`, `impact_rigid.dat:39-41`).
+
+Workbench-generated `.dat` files in td-61 (`springcoil_fe.dat`) and td-71 (`lapjoint_fe.dat`) also define `et,tid,170` / `et,cid,174` pairs. `okf/topics/contact-management.md`.
+
+## Sub-ask 2: Which contact algorithm (penalty / augmented Lagrangian / Lagrange multiplier) and tradeoffs
+
+The algorithm is chosen with **KEYOPT(2)** on the contact element. `...Guide.txt:3054-3070` and `ANSYS_Mechanical_APDL_Element_Reference.txt:34342-34356`:
+
+| KEYOPT(2) | Algorithm |
+|---|---|
+| **0** | **Augmented Lagrangian (default)** |
+| 1 | Penalty function |
+| 2 | Multipoint constraint (MPC) — used with bonded (KEYOPT(12)=5,6) / no-separation (KEYOPT(12)=4) |
+| 3 | Lagrange multiplier on contact **normal** + penalty on **tangent** |
+| 4 | **Pure** Lagrange multiplier on normal and tangent |
+
+### Tradeoffs (verbatim, `...Guide.txt:3068-3088`)
+
+- **Penalty (KEYOPT(2)=1):**
+  > "The penalty method uses a contact spring to establish a relationship between the two contact surfaces. The spring stiffness is called the contact stiffness. This method uses the following real constants: FKN and FKT for all values of KEYOPT(10), plus FTOLN and SLTO if KEYOPT(10) = 0 or 2."
+
+- **Augmented Lagrangian (KEYOPT(2)=0, default):**
+  > "The augmented Lagrangian method (which is the default) is an iterative series of penalty methods. The contact tractions (pressure and frictional stresses) are augmented during equilibrium iterations so that the final penetration on most contact nodes is smaller than the allowable tolerance (FTOLN). **Compared to the penalty method, the augmented Lagrangian method usually leads to better conditioning and is less sensitive to the magnitude of the contact stiffness. However, in some analyses, the augmented Lagrangian method may require additional iterations, especially if the deformed mesh becomes too distorted.**"
+
+- **Pure Lagrange multiplier (KEYOPT(2)=4):**
+  > "The pure Lagrange multiplier method enforces **zero penetration** when contact is closed and '**zero slip**' when sticking contact occurs. The pure Lagrange multiplier method **does not require contact stiffness, FKN and FKT.** Instead it requires chattering control parameters, FTOLN and TNOP. This method adds contact traction to the model as additional degrees of freedom and requires additional iterations to stabilize contact conditions. **It often increases the computational cost compared to the augmented Lagrangian method.**"
+
+- **Lagrange-multiplier-on-normal + penalty-on-tangent (KEYOPT(2)=3):**
+  > "This method enforces **zero penetration** and allows **a small amount of slip** for the sticking contact condition. It requires chattering control parameters, FTOLN and TNOP, as well as the maximum allowable elastic slip parameter SLTO."
+
+### Lagrange-multiplier method considerations (KEYOPT(2)=3,4) — `...Guide.txt:3090-3110`
+1. **Do NOT use Gauss-point detection (KEYOPT(4)=0)** with Lagrange multipliers — "The Lagrange multiplier methods (KEYOPT(2)=3,4) do not support the Gauss point detection option (KEYOPT(4)=0)". They support nodal detection; beware over-constraint (a contact node with prescribed BCs or CP/CE equations) — the program internally switches to penalty to remove over-constraints.
+2. With 3D higher-order CONTA174 + nodal detection (KEYOPT(4)=1,2), Lagrange is applied at each contact node (incl. midside) but penalty at element centers; "use of surface projection-based contacts (KEYOPT(4)=3,4) is strongly recommended."
+3. **"In general, normal contact stiffness (FKN) has very little influence on the contact results when a Lagrange multiplier method is used. You should not overwrite the default FKN in most cases."**
+4. Lagrange multipliers add DOFs → spurious modes in **modal / linear eigenvalue buckling**; "The augmented Lagrangian method (KEYOPT(2)=0) would be a better choice for these analysis types."
+5. They introduce zero diagonal terms in the stiffness matrix → **iterative solvers (e.g. PCG) hit singularity; "you should switch to the sparse solver."**
+
+### Practical guidance
+- **Default = augmented Lagrangian (KEYOPT(2)=0)** is the general-purpose choice (best conditioning, robust to stiffness magnitude).
+- **Penalty (KEYOPT(2)=1)** when you want to explicitly control stiffness; for general contact `GCGEN` "automatically sets KEYOPT(2)=1 (penalty function)" (`Element_Reference.txt:34352`).
+- **Lagrange (KEYOPT(2)=3/4)** when you need exact zero penetration / zero slip (e.g. precise interference fits) and can afford cost + sparse solver; avoids FKN sensitivity.
+
+## Sub-ask 3: Controlling contact stiffness and friction
+
+### Contact stiffness (normal FKN, tangential FKT) — Section 3.9.4
+
+**Principle** (`...Guide.txt:3116-3134`):
+> "For the augmented Lagrangian method and penalty method, normal and tangential contact stiffnesses are required. The amount of penetration between contact and target surfaces depends on the normal stiffness. The amount of slip in sticking contact depends on the tangential stiffness. **Higher stiffness values decrease the amount of penetration/slip, but can lead to ill-conditioning of the global stiffness matrix and to convergence difficulties. Lower stiffness values can lead to a certain amount of penetration/slip and produce an inaccurate solution.**"
+> "In most cases, you do not need to define the contact stiffness. In addition, Ansys recommends that you use **KEYOPT(10) = 0 or 2** to allow the program to update the contact stiffness automatically."
+
+**FKN (normal stiffness factor)** — `...Guide.txt:3140-3155`:
+> "you may choose to use the real constant **FKN** to define a normal contact stiffness factor. The usual factor range is from **0.1 - 10.0, with a default of 1.0**. ... You can also define an **absolute** normal contact stiffness by specifying a **negative** value for FKN."
+> Units are controlled by **KEYOPT(3)**: "By default, the units of the user-specified absolute normal contact stiffness is FORCE/LENGTH3. You can change the units to FORCE/LENGTH by setting KEYOPT(3)=1. This KEYOPT(3)=1 setting is valid only when a penalty-based algorithm is used (KEYOPT(2)=0 or 1) and the absolute normal contact stiffness is explicitly specified."
+> FKN can be tabular (%tabname%) or user-defined via `USERCNPROP.F` (table name %_CNPROP%).
+> "Note: The default contact normal stiffness is affected by defined material properties, element size, and the user-defined penetration tolerance (FTOLN)."
+
+**FTOLN (allowable penetration)** — `...Guide.txt:3160-3180`:
+> "Use real constant FTOLN in conjunction with the augmented Lagrangian method. FTOLN is a tolerance factor to be applied in the direction of the surface normal. The range for this factor is less than 1.0 (usually less than 0.2), with a default of 0.1, and is based on the depth of the underlying solid, shell, or beam element."
+> "The tighter the tolerance, the higher the contact normal stiffness" (default normal stiffness inversely proportional to final penetration tolerance). "You can also define an absolute allowable penetration by specifying a negative value for FTOLN."
+> "When the contact stiffness is too large (for example, 10^16), the machine precision may not guarantee good conditioning ... you should scale the force unit in the model if possible."
+
+**FKT (tangential stiffness factor)** — `...Guide.txt:3185-3195`:
+> "The program automatically defines a default tangential contact stiffness that is proportional to **MU and the normal stiffness FKN**. The default tangential stiffness corresponds to a default value of FKT = 1.0. A positive value for FKT is a factor. A negative value indicates an absolute value of tangential stiffness."
+> "For KEYOPT(10)=0 or 2, or when KEYOPT(2)=3, the program updates tangential contact stiffness based on current contact normal pressure, PRES, and maximum allowable elastic slip, SLTO (**KT = FKT*MU*PRES/SLTO**)."
+
+**KEYOPT(13)** — `...Guide.txt:3195-3200`:
+> "To increase the tangential stiffness variational range for the frictional contact, set **KEYOPT(13)=1** to make an aggressive refinement ... not recommended when contact convergence is relatively easy as it might produce a large amount of elastic slip."
+
+**SLTO (max sliding distance)** — `...Guide.txt:3200-3212`: default = 1% of average contact length in a pair (steady-state rolling: 0.1·ω·R). Positive input = scaling factor; negative = absolute. "A larger value will enhance convergence but compromise accuracy."
+
+**KEYOPT(10) — stiffness update control** (`...Guide.txt:3266-3310` and `Element_Reference.txt:34536-34545`):
+- **KEYOPT(10)=0** (recommended): normal stiffness updated at each iteration from current mean stress of underlying elements and FTOLN; "The actual elastic slip never exceeds the maximum allowable limit (SLTO) during the entire solution."
+- **KEYOPT(10)=1**: each load step if FKN redefined.
+- **KEYOPT(10)=2**: each iteration; elastic slip does not exceed SLTO within a substep.
+> "In most cases Ansys, Inc. recommends that you use **KEYOPT(10) = 0** to allow the program to update contact stiffnesses automatically."
+
+**Recommended "trial run" tuning procedure** (`...Guide.txt:3214-3240`):
+1. Start with a **low** contact stiffness ("better to underestimate").
+2. Run to a fraction of final load to fully establish contact.
+3. Check penetration and # of equilibrium iterations/substep.
+4. Adjust FKN, FKT, FTOLN, SLTO and run the full analysis. (If penetration control dominates iterations, increase FTOLN or FKN.)
+
+Stiffness units note: "Generally, the contact stiffness, FKN and FKT, has units of FORCE/LENGTH3 ... for contact force-based models the contact stiffness has units FORCE/LENGTH." `...Guide.txt:3258-3262`. Material precedence: "if the underlying solid element has material properties defined by both TB and MP commands, the properties defined by TB take precedence over ... MP." `...Guide.txt:3268-3275`.
+
+### Friction control — Section 3.9.5
+
+**Coulomb friction** (`...Guide.txt:3488-3494`):
+> "In the basic Coulomb friction model, two contacting surfaces can carry shear stresses up to a certain magnitude across their interface before they start sliding relative to each other. This state is known as sticking. ... τ = µp + COHE, where µ is the friction coefficient and COHE specifies the cohesion sliding resistance."
+> Friction makes the stiffness matrix **unsymmetric** → "choose the **unsymmetric solution option (NROPT,UNSYM)** to improve convergence" when friction stresses are highly solution-dependent. `...Guide.txt:3498-3506`.
+
+**Coefficient of friction MU** (`...Guide.txt:3513-3527`):
+> "The interface coefficient of friction, **MU**, is used for the Coulomb friction model. **Input MU as a material property for the contact elements.** ... **Use MU = 0 for frictionless contact.** For rough or bonded contact (KEYOPT(12) = 1, 3, 5, or 6), the program assumes **infinite frictional resistance** regardless of the specified value of MU."
+> "MU can have dependence on temperature, time, normal pressure, sliding distance, or sliding relative velocity."
+> "If you want to change the friction coefficient between load steps, it is recommended you change it in a **ramped fashion** ... define friction as a function of time (TB,FRIC and TBFIELD with TIME specified as the field variable) to slowly ramp the change in friction coefficient."
+
+**Isotropic friction** — `...Guide.txt:3533-3537`:
+> "Isotropic Friction (**TB,FRIC,,,ISO**) is available for 2D and 3D contact elements ... based on a single coefficient of friction, MU. You can use either TB command input (recommended method) or the **MP** command to specify MU."
+
+**Orthotropic friction** (3D only: CONTA174/175/176/177) — `...Guide.txt:3538-3566`: two coefficients MU1, MU2 in two principal directions:
+- `TB,FRIC,,,ORTHO` — friction coordinate system attached to and rotates with the contact element.
+- `TB,FRIC,,,FORTHO` — fixed in space.
+- `TB,FRIC,,,EORTHO` — coefficients depend on magnitude of total sliding/velocity (vector sum).
+Example from `...Guide.txt:3573-3580`:
+```
+TB,FRIC,,,ORTHO
+TBDATA,,0.2,0.001     ! MU1 = 0.2, MU2 = 0.001
+```
+(For orthotropic, MU = equivalent coefficient computed from MU1, MU2.) `...Guide.txt:3643-3646`.
+
+CONTA174 element-level friction statement (`Element_Reference.txt:34198-34206`):
+> "CONTA174 supports isotropic and orthotropic Coulomb friction. For isotropic friction, specify a single coefficient of friction, MU, using either TB command input (recommended) or the MP command. ... To define a coefficient of friction ... dependent on temperature, time, normal pressure, sliding distance, or sliding relative velocity, use the TBFIELD command along with TB,FRIC."
+
+**Additional friction real constants** (`...Guide.txt:3621-3650`):
+- **TAUMAX** — maximum contact friction stress (units stress). "sliding will occur if the friction stress reaches this value. You typically use TAUMAX when the contact pressure becomes very large (such as in bulk metal forming processes). TAUMAX defaults to 1.0e20."
+- **COHE** — cohesion sliding resistance (stress), default 0; "provides sliding resistance, even with zero normal pressure."
+- **FACT** — ratio of static to dynamic friction coefficients (default min 1.0).
+- **DC** — decay coefficient (units time/length), default 0. Exponential decay friction model: with DC=0, μ = MU (sliding) and μ = FACT·MU (sticking). `...Guide.txt:3629-3648`.
+> "If you do not specify a decay coefficient and FACT is greater than 1.0, the coefficient of friction will change suddenly from the static to the dynamic value ... This behavior is not recommended because the discontinuity may lead to convergence difficulties."
+
+**Custom friction:** `TB,FRIC,,TBOPT=USER` + **USERFRIC** subroutine (or **USERINTER** for full custom interface interaction). `...Guide.txt:3496`, `Element_Reference.txt:34208-34212`.
+
+### Real-constant reference (FKN/FKT/FTOLN/SLTO/TAUMAX/FACT/DC/COHE positions)
+CONTA174 real constant list (`Element_Reference.txt:34296-34303`):
+```
+R1, R2, FKN, FTOLN, [5], PINB, PZER, CZER, TAUMAX, CNOF, FKOP, FKT,
+COHE, TCC, FHTG, SBCT, RDVF, FWGT, ECC, FHEG, FACT, DC, SLTO, TNOP,
+TOLS, MCC, PPCN, FPAT, COR, STRM, FDMN, FDMT, FDMD, FDMS, TBND, WBID,
+PCC, PSEE, ABPP, FPFT, FPWT, DCC, DCON, ABDC, BSRL, KSYM, TFOR, TEND
+```
+So on an `R,` set: R1,R2 = target geometry; **R3=FKN, R4=FTOLN, R6=PINB, R7=PZER, R8=CZER, R9=TAUMAX, R10=CNOF, R11=FKOP, R12=FKT, R13=COHE, R16=FACT, R17=DC, R18=SLTO, R19=TNOP**. (Matches the commented `rmodif,3,3,1.!FKN` / `rmodif,3,12,0.!FKT` in the cam example, `cam_shaft_assembly.dat:54-59`.)
+
+### Summary defaults (Table 3.1, `...Guide.txt:2216-2260`)
+- **FKN**: normal penalty stiffness factor, default **1.0**.
+- **FTOLN**: default **0.1** (factor × element depth).
+- **FKT**: default **1.0**.
+- **SLTO**: default ~1% of average contact length.
+- **PINB**: pinball region radius (default from mesh).
+- **TAUMAX**: default **1.0e20**.
+- **COHE, DC**: default 0; **FACT**: default 1.0.
+
+### KEYOPT summary for S2S CONTA174 (Element Reference `34340-34600`)
+- **KEYOPT(2)** — algorithm (0 augmented Lagrangian default, 1 penalty, 2 MPC, 3 LM-normal+penalty-tangent, 4 pure LM).
+- **KEYOPT(3)** — units of normal stiffness (0 FORCE/LENGTH3 default, 1 FORCE/LENGTH, penalty-only with absolute FKN).
+- **KEYOPT(4)** — detection location (0 Gauss point; 1/2 nodal; 3/4/5 surface-projection-based; 5 unified). LM methods (2=3,4) require nodal or surface-projection, not Gauss point.
+- **KEYOPT(8)** — symmetric contact (0/1 both active; 2/3 auto-select asymmetric).
+- **KEYOPT(9)** — effect of initial penetration/gap (0 include both, 1 exclude both, 2 include ramped, 3-6 offset variants).
+- **KEYOPT(10)** — stiffness update (0 each iteration [recommended], 1 each load step, 2 each iteration w/ SLTO within substep).
+- **KEYOPT(12)** — surface behavior (0 Standard, 1 Rough, 2 No separation when touch, 3 Bond when touch, 4 No separation inside pinball, 5/6 bonded variants). Rough/bonded → infinite friction (MU ignored).
+- **KEYOPT(13)** — (on CONTA174) temperature coupling; in the 3.9.4.3 discussion **KEYOPT(13)=1** is used to aggressively refine the tangential stiffness range.
+
+### Verified example files demonstrating S2S contact setup
+- `Exemples_ANSYS/td-7/cam_shaft_assembly.dat:40-74` — full CONTA174/TARGE170 pair with KEYOPT(2)=0, (4)=3, (10)=2, (12)=0 and `ESURF` (the richest APDL S2S example in the corpus).
+- `Exemples_ANSYS/td-17/impact_{elastic,plastic,rigid}.dat` — CONTA174/TARGE170 impact (rigid wall target).
+- `Exemples_ANSYS/td-61/springcoil_fe.dat`, `Exemples_ANSYS/td-71/lapjoint_fe.dat` — Workbench-generated `et,tid,170`/`et,cid,174` S2S contact pairs.
+- `okf/topics/contact-management.md` — cross-cutting topic page confirming the CONTA/TARGE family, KEYOPT(2) formulation, KEYOPT(4) detection (incl. surface-projection KEYOPT(4)=3 in td-26), and KEYOPT(10) stiffness update (td-56 `keyo,cid,10,0`).
+
+---
+**Files referenced (relative to `C:\Users\connessn\Datas\02_RECHERCHE\00_Biblio\Doc_tech_ANSYS\`):**
+- `Main_documentation_ANSYS\ANSYS_Mechanical_APDL_Contact_Technology_Guide.txt` (Ch. 3 "Surface-to-Surface Contact (Pair-Based)", Sections 3.1–3.9)
+- `Main_documentation_ANSYS\ANSYS_Mechanical_APDL_Element_Reference.txt` (CONTA174 Input Summary & KEYOPTs/Real Constants, Table 7.174.1)
+- `Exemples_ANSYS\td-7\cam_shaft_assembly.dat`, `Exemples_ANSYS\td-17\impact_*.dat`
+- `okf\topics\contact-management.md`

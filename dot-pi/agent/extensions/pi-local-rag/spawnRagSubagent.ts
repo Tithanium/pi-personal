@@ -334,7 +334,7 @@ export interface RagSubagentRun {
  * Pick the injection payload from the child's assistant messages — PURE and
  * exported so tests/smoke/run-payload-filter.mjs can pin the contract.
  *
- * D contract (index.ts subprocess comment: "its final message IS the
+ * G contract (index.ts subprocess comment: "its final message IS the
  * injection payload", "UNRELATED" = the empty-payload edge): ONLY the LAST
  * message is consulted and ONLY its `type === "text"` parts are joined —
  * structural block-type filtering, no heuristic prose stripping. Earlier
@@ -542,7 +542,7 @@ export async function spawnRagSubagent(opts: RagSubagentOptions): Promise<RagSub
         if (msg.model && !run.model) run.model = msg.model;
         if (msg.stopReason) run.stopReason = msg.stopReason;
         if (msg.errorMessage) run.errorMessage = msg.errorMessage;
-        // PAYLOAD GATE (reasoning must NEVER reach <rag-context>): the D
+        // PAYLOAD GATE (reasoning must NEVER reach <rag-context>): the G
         // contract says the FINAL assistant message IS the payload, so every
         // assistant message_end OVERWRITES — even with "" (the pre-fix
         // `if (text)` last-NON-EMPTY rule let an intermediate text win over a

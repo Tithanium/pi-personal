@@ -39,8 +39,22 @@ Expect: `True`, a version string (e.g. `1.2.0`), `True`.
 Run this whole block as ONE command (it is idempotent; the backup branch guards the
 previous state). It does: backup branch → replace `harness/` with the live pi
 package → rebuild `dot-pi/agent/` from the live config (excluding sessions/npm/
-backups/.git) → mask the live ALAN key in the COPIED `models.json` and scrub the key
-prefix from the COPIED `VERIFIED_FACTS.md` (the live source files are never touched).
+backups/.git **and `node_modules`**) → mask the live ALAN key in the COPIED
+`models.json` and scrub the key prefix from the COPIED `VERIFIED_FACTS.md` (the
+live source files are never touched) → ship the RAG process (`dot-pi/rag/
+config.json`) and the npm dependency manifests (`dot-pi/npm-manifest/`).
+
+> **Two Win32 traps learned the hard way — do not "simplify" these lines:**
+> 1. Delete directories with `cmd /c rmdir /s /q` (junction-safe, stops at
+>    reparse points). `Remove-Item -Recurse` follows junctions AND explodes on
+>    the `extensions/....` folder (a directory literally named `....` — Win32
+>    strips the trailing dots, so recursion re-enters its own parent forever →
+>    `StackOverflowException`).
+> 2. `extensions/pi-local-rag/node_modules` is a **junction** into
+>    `~/.pi/agent/npm/node_modules`. Robocopy materializes it as a real 500 MB
+>    tree unless excluded with `/XD node_modules` — hence that flag below.
+>    The npm cache is restored at install time (npm ci from
+>    `dot-pi/npm-manifest/`, see README step 3), never committed.
 
 ```powershell
 $REPO      = "C:\Users\connessn\pi-personal"
@@ -54,21 +68,24 @@ $piVer = (Get-Content "$PI_SRC\package.json" -Raw | ConvertFrom-Json).version
 git branch "backup/pre-$piVer-$(Get-Date -Format yyyyMMdd_HHmmss)" 2>$null
 
 # (b) replace harness/ with the live pi package (byte-identical, incl. node_modules)
-Remove-Item "$REPO\harness" -Recurse -Force
+cmd /c rmdir /s /q "$REPO\harness"
 robocopy $PI_SRC "$REPO\harness" /E /NFL /NDL /NJH /NJS /NP | Out-Null
 Write-Output "robocopy harness exit = $LASTEXITCODE (0-7 ok)"
 
-# (c) rebuild dot-pi/agent/ from the live config
-Remove-Item $dst -Recurse -Force
-robocopy $AGENT_SRC $dst /E /XD sessions npm backups .git /NFL /NDL /NJH /NJS /NP | Out-Null
+# (c) rebuild dot-pi/agent/ from the live config.
+#     /XD node_modules = skip the pi-local-rag JUNCTION (see trap #2 above)
+cmd /c rmdir /s /q "$dst"
+if (Test-Path $dst) { throw "could not remove old copy: $dst" }
+robocopy $AGENT_SRC $dst /E /XD sessions npm backups .git node_modules /NFL /NDL /NJH /NJS /NP | Out-Null
 Write-Output "robocopy dot-pi exit = $LASTEXITCODE (0-7 ok)"
-# drop volatile/secret small files from the copy (they stay on the live machine)
+# drop volatile/secret small files from the copy (they stay on the live machine).
+# NOTE: no recursive sweep — `extensions/....` makes any -Recurse on this tree
+# overflow the stack (trap #1); *.log is already git-ignored repo-wide anyway.
 Remove-Item "$dst\.git" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item "$dst\*.bak*" -Force -ErrorAction SilentlyContinue
 Remove-Item "$dst\models_back.json" -Force -ErrorAction SilentlyContinue
 Remove-Item "$dst\auth.json" -Force -ErrorAction SilentlyContinue
 Remove-Item "$dst\models-store.json" -Force -ErrorAction SilentlyContinue
-Get-ChildItem $dst -Recurse -Filter *.log -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
 # (d) mask the live ALAN key (read it from the LIVE source, mask the COPY only)
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -94,6 +111,15 @@ if (Test-Path $mj) {
     Write-Output "masked live key in copy"
   } else { Write-Output "models.json already masked / no key" }
 }
+
+# (e) ship the RAG process + npm dependency manifests (both are small config,
+#     NOT cache: the rag.db index and the npm/node_modules cache stay local)
+New-Item -ItemType Directory -Force "$REPO\dot-pi\rag" | Out-Null
+New-Item -ItemType Directory -Force "$REPO\dot-pi\npm-manifest" | Out-Null
+Copy-Item "C:\Users\connessn\.pi\rag\config.json" "$REPO\dot-pi\rag\config.json" -Force
+Copy-Item "C:\Users\connessn\.pi\agent\npm\package.json"     "$REPO\dot-pi\npm-manifest\package.json" -Force
+Copy-Item "C:\Users\connessn\.pi\agent\npm\package-lock.json" "$REPO\dot-pi\npm-manifest\package-lock.json" -Force
+Write-Output "rag config + npm manifests shipped"
 Write-Output "PI VERSION = $piVer"
 ```
 
@@ -130,16 +156,33 @@ $hv    = (Get-Content "harness\package.json" -Raw | ConvertFrom-Json).version
 if ($hv -eq $piVer) { Write-Output "G3 PASS: harness=$hv == live=$piVer" } else { Write-Output "G3 FAIL: harness=$hv live=$piVer" }
 
 # G4 (HARD) no session/cache/litter blobs staged
-$g4 = git ls-files --cached | Where-Object { $_ -match 'map_folder\.md$|(^|/)sessions/|(^|/)npm/|\.db$|(^|/)rag(' }
-if ($g4) { Write-Output "G4 FAIL: litter staged -> $($g4 -join '; ')" } else { Write-Output "G4 PASS: no sessions/npm/rag.db/map_folder staged" }
+# History: the original pattern ended in an unbalanced "(" (threw on every match —
+# this gate had NEVER actually run), and its bare "(^|/)sessions/" later matched
+# the vendored @anthropic-ai/openai SDK folders "lib/sessions" + "resources/beta/
+# agents/sessions" that ship INSIDE harness/node_modules (legit G3 content).
+# Fixed: pi's PRIVATE session history and the npm cache are anchored to the config
+# copy (dot-pi/agent/...), index/db litter stays global.
+$pat4 = 'map_folder\.md$|\.db$|(^|/)rag-models/|(^|/)rag\.stale|^dot-pi/agent/sessions/|^dot-pi/agent/npm/'
+$g4 = git ls-files --cached | Where-Object { $_ -match $pat4 }
+if ($g4) { Write-Output "G4 FAIL: litter staged -> $($g4 -join '; ')" } else { Write-Output "G4 PASS: no dot-pi sessions/npm cache/rag.db/rag-models/map_folder staged" }
 
-# G5 (WARN) key prefix still present in staged tree (informational; scrub VERIFIED_FACTS if so)
+# G4b (HARD) the RAG process must be committed (config + manifests), but never the index
+$ragCfg = git ls-files --cached | Where-Object { $_ -eq 'dot-pi/rag/config.json' }
+$manCfg = git ls-files --cached | Where-Object { $_ -eq 'dot-pi/npm-manifest/package.json' }
+if ($ragCfg -and $manCfg) { Write-Output "G4b PASS: RAG process + npm manifests staged" }
+else { Write-Output "G4b FAIL: dot-pi/rag/config.json or dot-pi/npm-manifest/package.json not staged" }
+
+# G5 (WARN) key prefix still present in staged tree (informational; scrub then re-stage)
+# Scrub EVERY hit — not just dot-pi/agent/VERIFIED_FACTS.md: stale copies
+# (casing-backup-*/VERIFIED_FACTS.md) carry it too. Key is read from the LIVE
+# source only; replace the prefix with sk-REDACTED in the COPY, re-run Step 2.
 $g5 = (git grep --cached -I -l $prefix 2>$null)
 if ($g5) { Write-Output "G5 WARN: prefix present in staged -> $g5 (scrub then re-stage)" } else { Write-Output "G5 PASS: no key prefix staged" }
 
-# G6 (HARD) the two pi npm packages the config needs must still be registered
+# G6 (HARD) the pi npm packages the config needs must still be registered
 $set = (git show :dot-pi/agent/settings.json 2>$null)
-if ($set -match 'pi-okf' -and $set -match 'pi-tps-live') { Write-Output "G6 PASS: settings.json packages intact" } else { Write-Output "G6 FAIL: settings.json packages missing" }
+$ok = ($set -match 'pi-okf') -and ($set -match 'pi-tps-live') -and ($set -match 'pi-observational-memory') -and ($set -match '@nehlis/pi-effort')
+if ($ok) { Write-Output "G6 PASS: settings.json packages intact" } else { Write-Output "G6 FAIL: settings.json packages missing" }
 ```
 
 ## Step 4 — commit + push (only if every HARD gate passed)

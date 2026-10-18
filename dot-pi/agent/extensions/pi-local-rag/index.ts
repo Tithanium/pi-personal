@@ -25,9 +25,11 @@
  * /rag clear            → clear index
  * /rag exclude <pat>    → add gitignore-style pattern (use -<pat> to remove; omit arg to list)
  * /rag on|off           → toggle auto-injection
- * /rag model [assign]   → get/set the D child model (bare = POP the model list; 'session' clears)
- * /rag effort [level]   → pick/set the D child thinking level (bare = POP the child model's levels)
- * /rag subagent [name]  → get/set the persistent subagent profile (okf-only|all-grep|grep5)
+ * /rag model [assign]   → get/set the grep & expand (G) child model (bare = POP the model list; 'session' clears)
+ * /rag effort [level]   → pick/set the grep & expand (G) child thinking level (bare = POP the child model's levels)
+ * (numbers = ab2 uncapped blind-judge bench (10 q, 2026-10-18); re-run `node tests/ab2/score-methods.mjs --report` to refresh)
+ * /rag subagent [name]  → get/set the persistent subagent profile (okf-wiki|okf-agent|all-grep-full|grep-vector) - bench 10q: okf-wiki 78%/1.7m/65k, okf-agent 78%/99%, 1.7m/4.1m, 65k/120k, all-grep-full 99%/4.1m/120k, grep-vector 88%/2.6m/98k
+ * /rag okf creation [on|off] → toggle the non-blocking okf-creation writer child (delta-only OKF bundle enrichment after G runs; default on)
  * /rag ext list         → list active file extensions
  * /rag ext add <.ext>   → add an extra extension (e.g. .cs, .tex)
  * /rag ext remove <.ext>→ remove an extension from the active set
@@ -59,21 +61,22 @@ import ignore from "ignore";
 import { RST, B, D, GREEN, CYAN } from "./constants.ts";
 import { RAG_STATUS_KEY, RAG_BUILD_STATUS_KEY, buildRagStatusText } from "./ragFooter.ts";
 import { getRagDir, GLOBAL_RAG_DIR, configFile } from "./store.ts";
-import { loadConfig, saveConfig, normalizeExt, resolveExtensions, RAG_PROFILES, normalizeRagProfile, resolveProfileChoice, buildProfileStatusRow, effectiveFrom, buildSubprocessStatusTag, type RagConfig } from "./config.ts";
+import { loadConfig, saveConfig, normalizeExt, resolveExtensions, RAG_PROFILES, DEFAULT_RAG_PROFILE, normalizeRagProfile, resolveProfileChoice, buildProfileStatusRow, buildOkfCreationStatusRow, resolveOkfCreationChoice, effectiveFrom, buildSubprocessStatusTag, subprocessDisplayName, type RagConfig } from "./config.ts";
 import { openDb, loadIndex, getIndexStats } from "./db.ts";
 import { collectFiles, collectFromTrackedAsync, isExcludedByConfig, fileHashAsync, normalizePath } from "./chunking.ts";
 import { hybridSearch } from "./search.ts";
 import { isIndexStale } from "./indexing.ts";
 import { isRagSubagentProcess, buildRagInjectionText } from "./spawnRagSubagent.ts";
 import {
-  runSubprocessD, resolveReasoning, reasoningContext, effortContext,
-  availableModelRefs, resolveDModelDetail, resolveModelAssignment, modelSourceText,
-  registryUnavailable, buildModelCompletionItems, buildDModelStatusRow, RAG_HELP_EFFORT_FOOTER,
+  runSubprocessGrep, resolveReasoning, reasoningContext, effortContext,
+  availableModelRefs, resolveGrepModelDetail, resolveModelAssignment, modelSourceText,
+  registryUnavailable, buildModelCompletionItems, buildGrepModelStatusRow, RAG_HELP_EFFORT_FOOTER,
   buildModelSelectOptions, parseModelPick, buildEffortSelectOptions,
   buildEffortSelectTitle, shouldPinModelPick, noModelMatchLine,
   matchModelReference,
-} from "./subprocessD.ts";
+} from "./subprocessGrep.ts";
 import { runSubprocessOkfOnly } from "./subprocessOkf.ts";
+import { startDetachedOkfCreation } from "./okfCreation.ts";
 import { registerSubagentFrameRenderer, appendSubagentFrame } from "./subagentFrame.ts";
 import { runSmokeSubagent } from "./subprocessSmoke.ts";
 import {
@@ -214,14 +217,17 @@ export default function (pi: ExtensionAPI) {
       }
 
       // ── PROFILE → effective dispatch (goal v3 PART 5, task 5 STEP 2;
-      // critic finding 1: computed BEFORE the blocking gate) ──
-      // Precedence (documented): ragProfile "okf-only" WINS over the
-      // ragSubprocess config and runs the OKF-only child (subprocessOkf.ts)
-      // — strict OKF-only, NO fallthrough to D or any other resource. Every
-      // other profile (all-grep, grep5) keeps whatever ragSubprocess holds
-      // (default "D" — the thorough corpus researcher);
-      // grep5's divergence is prompt-side only and NOT a separate pipeline
-      // (task 5 scope). effectiveFrom() is the SHARED reader the /rag status
+      // critic finding 1: computed BEFORE the blocking gate; extended
+      // 2026-10-17 — the Okf family now holds okf-only + the appended
+      // okf-wiki / okf-inline / okf-agent options, see config.ts OKF_VARIANT_PROFILES) ──
+      // Precedence (documented): any profile in OKF_VARIANT_PROFILES WINS
+      // over the ragSubprocess config and runs the Okf-family child
+      // (subprocessOkf.ts — the profile selects the variant prompt/tools/cap)
+      // — strict OKF-only, NO fallthrough to G or any other resource. Every
+      // other profile (all-grep-full, grep-vector) keeps whatever
+      // ragSubprocess holds (default "G" — the grep & expand researcher,
+      // the process formerly codenamed "D");
+      // effectiveFrom() is the SHARED reader the /rag status
       // row renders too (config.ts), so the widget never claims a different
       // subprocess than this hook would spawn.
       const dispatch = effectiveFrom(config);
@@ -229,26 +235,31 @@ export default function (pi: ExtensionAPI) {
         process.stderr.write(`\r\x1b[2K[rag] stored ragProfile "${config.ragProfile}" invalid — using "${dispatch.profile}"\n`);
       }
       // Back-compat note (goal v3 PART 4 step 3): a stored legacy A/B/C/EF
-      // value is normalized to "D" by normalizeRagSubprocess (config.ts) —
-      // exactly ONE stderr note here, the dispatch below never sees a
+      // value is normalized to "G" by normalizeRagSubprocess (config.ts) —
+      // exactly ONE stderr note here (the old "D" code is a SILENT alias of
+      // "G" — no note, pure rename), the dispatch below never sees a
       // removed branch.
       if (dispatch.subFellBack) {
         process.stderr.write(`\r\x1b[2K[rag] stored ragSubprocess "${dispatch.subStored}" no longer supported — using "${dispatch.sub}" (removed in PART 4 step 3)\n`);
       }
-      // okf-only must never be SILENTLY false (critic finding 1): with the
-      // blocking gate off, the dispatch block below cannot run, so the void
+      // The Okf family must never be SILENTLY false (critic finding 1): with
+      // the blocking gate off, the dispatch block below cannot run, so the void
       // edge must be announced (the legacy inline path was removed in goal
       // v3 PART 4 step 3 — NO other resource could answer either way).
       // Log one line and take the void edge: return with NOTHING injected.
+      // Reason is profile-DYNAMIC (2026-10-17): for okf-only the rendered
+      // string is byte-identical to the old literal, for okf-wiki/okf-inline/okf-agent
+      // the footer can no longer claim the wrong option.
       if (dispatch.effective === "Okf" && config.ragSubagentHookBlocking !== true) {
-        setStatusSafe(buildRagStatusText({ kind: "inactive", reason: "okf-only profile inactive (ragSubagentHookBlocking=false) — nothing injected" }));
+        setStatusSafe(buildRagStatusText({ kind: "inactive", reason: `${dispatch.profile} profile inactive (ragSubagentHookBlocking=false) — nothing injected` }));
         return;
       }
 
       // Critic fix-round finding 1: with the blocking gate off and a NON-Okf
       // profile (the Okf profile has already taken its no-injection edge
-      // above), the DEFAULT config (ragSubagentHookBlocking=false, profile
-      // all-grep) reached NO footer write at all → stale/wrong footer and an
+      // above), the DEFAULT config (ragSubagentHookBlocking=false, a non-Okf
+      // profile — all-grep was the default then, its row removed in the
+      // 2026-10-18 picker cleanup) reached NO footer write at all → stale/wrong footer and an
       // invisible "does not inject". Announce the outcome under the reserved
       // "rag" key here. Control is NOT interrupted: it falls through to the
       // stale-index detection below (only staleness runs, the gate stays
@@ -272,19 +283,21 @@ export default function (pi: ExtensionAPI) {
         // the SAME injection contract: <rag-context> wrapper, display:
         // false, a run.ok success gate, empty → inject nothing, and a hard
         // overall timeout (ragSubagentHookTimeoutMs). Live dispatch surface:
-        // D (production), S (smoke), Okf (profile okf-only) — A/B/C/EF were
-        // removed in goal v3 PART 4 step 3 (legacy stored values normalize
-        // to D — normalizeRagSubprocess in config.ts).
+        // G (production — the grep & expand process), S (smoke), Okf (Okf
+        // profiles) — A/B/C/EF were removed in goal v3 PART 4 step 3 (legacy
+        // stored values normalize to G — normalizeRagSubprocess in config.ts;
+        // the old "D" code is a silent alias of G).
         // sub/effective both come from the shared effectiveFrom() read above
-        // (critic finding 4: one source with the /rag status row; the "D"
+        // (critic finding 4: one source with the /rag status row; the "G"
         // default lives in normalizeRagSubprocess).
         const effective = dispatch.effective;
         const sub = effective;
-        const runLabel = effective === "Okf" ? "Okf" : sub;
+        // Footer label: PROCESS NAME for G ("grep & expand"), Okf/S as-is.
+        const runLabel = subprocessDisplayName(effective);
         try {
           // Definite-assignment assertion: profile resolution + the
           // normalizeRagSubprocess back-compat map restrict every reachable
-          // dispatch to Okf/D/S below, so `run` IS assigned on every
+          // dispatch to Okf/G/S below, so `run` IS assigned on every
           // surviving path (A/B/C/EF were removed in PART 4 step 3). Even a
           // hypothetical miss would throw inside this try → caught, logged as
           // FAILED, void edge — never a session crash.
@@ -304,6 +317,10 @@ export default function (pi: ExtensionAPI) {
             const r = await runSubprocessOkfOnly({
               prompt,
               ctx,
+              // Injection option: the profile that landed here (okf-wiki /
+              // okf-agent — config.ts OKF_VARIANT_PROFILES)
+              // picks the per-variant prompt/tools/cap inside subprocessOkf.
+              variant: dispatch.profile,
               trackedPaths: config.trackedPaths,
               timeoutMs: config.ragSubagentHookTimeoutMs,
               thinkingLevel: config.ragThinkingLevel,
@@ -319,20 +336,25 @@ export default function (pi: ExtensionAPI) {
               tokensOut: r.tokensOut,
               note: r.note,
             };
-          } else if (sub === "D") {
-            // PRODUCTION (goal PART 4 step 3): the thorough corpus researcher.
+          } else if (sub === "G") {
+            // PRODUCTION (goal PART 4 step 3): the grep & expand researcher —
+            // G finds with grep, then reads to expand the context it found.
             // Visible classical-subagent panel + escape gate included (shared
             // runner in subprocessSmoke.ts); its final message IS the injection
             // payload, "UNRELATED" = the empty-payload edge.
             // thinking level: config.ragThinkingLevel (`/rag effort [level]`,
             // default "high") — absent/null config values fall back to
-            // D_THINKING_LEVEL inside runSubprocessD. Model order is handled
-            // there too (opts.model > ragModel if valid > ctx.model > D_MODEL;
+            // GREP_THINKING_LEVEL inside runSubprocessGrep. Model order is handled
+            // there too (opts.model > ragModel if valid > ctx.model > GREP_MODEL;
             // an unavailable stored ragModel logs one stderr line and falls
-            // back to the session model — resolveDModel).
-            const r = await runSubprocessD({
+            // back to the session model — resolveGrepModel).
+            const r = await runSubprocessGrep({
               prompt,
               ctx,
+              // dispatch.profile reaches the G child so the all-grep-full
+              // REFERENCE profile can lift the payload cap (subprocessGrep.ts
+              // variant); an unknown/legacy variant falls back to the classic branch → byte-identical.
+              variant: dispatch.profile,
               trackedPaths: config.trackedPaths,
               timeoutMs: config.ragSubagentHookTimeoutMs,
               thinkingLevel: config.ragThinkingLevel,
@@ -348,6 +370,34 @@ export default function (pi: ExtensionAPI) {
               tokensOut: r.tokensOut,
               note: r.note,
             };
+            // ── NON-BLOCKING okf-creation enrichment (fire-and-forget) ──
+            // AFTER the G run, BEFORE any injection/return logic: hand the
+            // payload to the detached writer child (okfCreation.ts) that
+            // delta-enriches the OKF bundle(s) with genuinely-new findings.
+            // NEVER awaited, NOTHING injected, NO ctx.ui work from it:
+            // startDetachedOkfCreation returns synchronously (its module-level
+            // latch keeps ONE child in flight, its own timeout = 240 000 ms)
+            // and the detached promise outlives this hook — the extension
+            // process keeps it alive after the hook returns. Recursion
+            // protection is inherited: the child spawns with env
+            // PI_RAG_SUBAGENT=1 (spawnRagSubagent), so this hook is never
+            // registered inside it and the writer can never re-enter this
+            // path. The try/catch guarantees a writer failure never reaches
+            // the hook (no await anywhere in this block).
+            if (config.ragOkfCreation !== false) {
+              try {
+                startDetachedOkfCreation({
+                  prompt,
+                  payload: run.content ?? "",
+                  trackedPaths: config.trackedPaths,
+                  profile: dispatch.profile,
+                  ctx,
+                  ok: run.ok,
+                });
+              } catch (err) {
+                process.stderr.write(`[rag] okf-creation dispatch failed: ${err instanceof Error ? err.message : String(err)}\n`);
+              }
+            }
           } else if (sub === "S") {
             // SMOKE (in-service step 1–2, the GATE): the classical-subagent
             // validation path — live subagent panel in the harness +
@@ -392,13 +442,13 @@ export default function (pi: ExtensionAPI) {
           setStatusSafe(buildRagStatusText({ kind: "failed", label: runLabel, message: msg }));
         }
         if (subagentInj) return subagentInj;
-        // SMOKE, D and the OKF-ONLY profile OWN the whole hook: on a clean
+        // SMOKE, G and the OKF profiles OWN the whole hook: on a clean
         // run the injection above is the subagent's answer; after an
         // escape/void/timeout the conversation resumes with NOTHING injected
         // (for okf-only that emptiness is the D3 contract: NO other resource
         // runs).
-        if (sub === "S" || sub === "D" || effective === "Okf") return;
-        // Every remaining dispatch arm (D/S/Okf) is covered by this fence:
+        if (sub === "S" || sub === "G" || effective === "Okf") return;
+        // Every remaining dispatch arm (G/S/Okf) is covered by this fence:
         // nothing falls through — the legacy inline path was removed in
         // PART 4 step 2 and process A in step 3; only the stale-index
         // detection below remains after the closing brace.
@@ -510,7 +560,7 @@ export default function (pi: ExtensionAPI) {
 
   // ── /rag command ──
   const RAG_SUBCOMMANDS: { value: string; label: string; description: string }[] = [
-    { value: "subagent",  label: "subagent",  description: "Get/set the persistent subagent profile (okf-only, all-grep, grep5; bare pops the choice list)" },
+    { value: "subagent",  label: "subagent",  description: "Get/set the persistent subagent profile (okf-wiki, okf-agent, all-grep-full, grep-vector; bare pops the choice list) - bench 10q: okf-wiki 78%/1.7m/65k, okf-agent 78%/99%, 1.7m/4.1m, 65k/120k, all-grep-full 99%/4.1m/120k, grep-vector 88%/2.6m/98k" },
     { value: "index",    label: "index",    description: "Index a file or directory" },
     { value: "search",   label: "search",   description: "Search the index" },
     { value: "find",     label: "find",     description: "List indexed files matching a glob" },
@@ -522,13 +572,17 @@ export default function (pi: ExtensionAPI) {
     { value: "ext",      label: "ext",      description: "Manage indexable file-extension allowlist" },
     { value: "on",       label: "on",       description: "Enable auto-injection" },
     { value: "off",      label: "off",      description: "Disable auto-injection" },
-    { value: "effort",    label: "effort",    description: "Pick the D child thinking level — bare pops ONLY the levels the CHILD model supports" },
-    { value: "model",     label: "model",     description: "Get/set the D child model (exact provider/id from pi's /model registry; bare pops the list, 'session' clears)" },
+    { value: "effort",    label: "effort",    description: "Pick the grep & expand (G) child thinking level — bare pops ONLY the levels the CHILD model supports" },
+    { value: "model",     label: "model",     description: "Get/set the grep & expand (G) child model (exact provider/id from pi's /model registry; bare pops the list, 'session' clears)" },
+    // okf-creation toggles — full-argument values so `/rag okf creation ` offers
+    // exactly on/off (the fallback filter below matches value.startsWith(prefix)).
+    { value: "okf creation on",  label: "okf creation on",  description: "Keep the detached okf-creation writer child ON after grep-and-expand (G) runs (delta-only OKF bundle enrichment — never blocks the turn)" },
+    { value: "okf creation off", label: "okf creation off", description: "Turn the detached okf-creation writer child OFF after grep-and-expand (G) runs" },
     { value: "help",     label: "help",     description: "Show all /rag commands" },
   ];
 
   pi.registerCommand("rag", {
-    description: "pi-local-rag: /rag subagent|effort|model|index|search|find|status|rebuild [--force]|refresh|clear|exclude|on|off|ext",
+    description: "pi-local-rag: /rag subagent|effort|model|index|search|find|status|rebuild [--force]|refresh|clear|exclude|on|off|ext|okf creation",
     getArgumentCompletions: (prefix: string): AutocompleteItem[] | null => {
       // pi passes the WHOLE argument text ("model alan/q…") as `prefix` and
       // the returned item.value replaces it — so value = full argument.
@@ -539,7 +593,7 @@ export default function (pi: ExtensionAPI) {
       }
       if (prefix.startsWith("effort ")) {
         // WAVE 4: value completions are DYNAMIC — the levels THE CHILD model
-        // supports (effortContext = the same ragModel > session > D_MODEL
+        // supports (effortContext = the same ragModel > session > GREP_MODEL
         // resolution the two popup paths use), never a static list. Same
         // full-argument replacement contract as model/subagent above, which
         // stay exactly as they were.
@@ -549,7 +603,7 @@ export default function (pi: ExtensionAPI) {
         const effort = effortContext(completionCtx, loadConfig().ragModel || "");
         const items = effort.supported
           .filter((lvl) => lvl.startsWith(query))
-          .map((lvl) => ({ value: `${head} ${lvl}`, label: lvl, description: `D child · ${effort.modelId}` }));
+          .map((lvl) => ({ value: `${head} ${lvl}`, label: lvl, description: `grep & expand (G) child · ${effort.modelId}` }));
         return items.length > 0 ? items : null;
       }
       if (prefix.startsWith("subagent ")) {
@@ -681,14 +735,14 @@ export default function (pi: ExtensionAPI) {
         return;
       }
 
-      // ── effort: D-child thinking level via PICKER (`/rag effort [level]`) ──
+      // ── effort: grep & expand child thinking level via PICKER (`/rag effort [level]`) ──
       // WAVE 4 (user revision — reinstates task 2): bare → ctx.ui.select listing
       // ONLY the levels supported by THE MODEL THE CHILD WILL RUN (effortContext:
-      // ragModel > session > D_MODEL — NOT the session model when an override is
+      // ragModel > session > GREP_MODEL — NOT the session model when an override is
       // set), stored level FIRST so Enter keeps it (the dialog has no preselect),
       // title names the child model + stored level. supported EMPTY (no model
       // resolved / broken registry) → ERROR notify, NEVER an empty popup.
-      // Pick or arg → the pure resolveReasoning reducer (subprocessD.ts) — so
+      // Pick or arg → the pure resolveReasoning reducer (subprocessGrep.ts) — so
       // `/rag effort` edits config.ragThinkingLevel; persistence re-reads the
       // config AFTER the await (lost-update rule) + saveConfig try/catch
       // ("NOT persisted" on failure). Cancel (undefined) → silent, no change.
@@ -742,7 +796,7 @@ export default function (pi: ExtensionAPI) {
         return;
       }
 
-      // ── model: D-child model assignment (`/rag model [assignment]`) ──
+      // ── model: grep & expand child model assignment (`/rag model [assignment]`) ──
       // bare (WAVE 4) → a POPUP of the registry — "exactly like pi /model":
       // SAME source (availableModelRefs = modelRuntime.getAvailable()),
       // rendered through ctx.ui.select because ModelSelectorComponent is an
@@ -760,7 +814,7 @@ export default function (pi: ExtensionAPI) {
       // 'session' / 'default' clears the assignment.
       if (cmd === "model") {
         const cfg = loadConfig();
-        const detail = resolveDModelDetail({ ctx, ragModel: cfg.ragModel });
+        const detail = resolveGrepModelDetail({ ctx, ragModel: cfg.ragModel });
         if (!parts[1]) {
           const regErr = registryUnavailable(ctx);
           if (regErr) {
@@ -790,7 +844,7 @@ export default function (pi: ExtensionAPI) {
               notifyNotPersisted("model", err);
               return;
             }
-            ctx.ui.notify(`[rag] ragModel cleared (was ${was}) — next D run uses the session model`, "info");
+            ctx.ui.notify(`[rag] ragModel cleared (was ${was}) — next grep & expand run uses the session model`, "info");
             return;
           }
           const refsNow = availableModelRefs(ctx);
@@ -809,13 +863,13 @@ export default function (pi: ExtensionAPI) {
           // silently pinned the effective model into config.ragModel. Effective
           // model re-derived from the FRESH config (lost-update rule); the
           // guard sits BEFORE the write.
-          const effectiveNow = resolveDModelDetail({ ctx, ragModel: fresh.ragModel }).model;
+          const effectiveNow = resolveGrepModelDetail({ ctx, ragModel: fresh.ragModel }).model;
           if (shouldPinModelPick(fresh.ragModel, ref, effectiveNow)) {
             ctx.ui.notify("rag model unchanged: no assignment (session model applies)", "info");
             return;
           }
           if (was.toLowerCase() === ref.toLowerCase()) {
-            const now = resolveDModelDetail({ ctx, ragModel: fresh.ragModel });
+            const now = resolveGrepModelDetail({ ctx, ragModel: fresh.ragModel });
             ctx.ui.notify(`rag model unchanged: ${ref} (source: ${modelSourceText(now.source)})`, "info");
             return;
           }
@@ -826,7 +880,7 @@ export default function (pi: ExtensionAPI) {
             notifyNotPersisted("model", err);
             return;
           }
-          ctx.ui.notify(`[rag] ragModel → ${ref} (was ${was}) — applies from the next D run`, "info");
+          ctx.ui.notify(`[rag] ragModel → ${ref} (was ${was}) — applies from the next grep & expand run`, "info");
           return;
         }
         const outcome = resolveModelAssignment(parts[1], availableModelRefs(ctx), {
@@ -869,7 +923,13 @@ export default function (pi: ExtensionAPI) {
           ctx.ui.notify(`[rag] stored ragProfile "${cfg.ragProfile}" invalid — falling back to "${stored.profile}"`, "warning");
         }
         if (!parts[1]) {
-          const current = RAG_PROFILES.find((p) => p.name === stored.profile) ?? RAG_PROFILES[1];
+          // Default-mismatch fallback by the DEFAULT PROFILE NAME (never a
+          // positional index): normalizeRagProfile already guarantees
+          // stored.profile is a live RAG_PROFILES member, so this second find
+          // only matters if the row set changes under us (DEFAULT_RAG_PROFILE
+          // is pinned by run-okf-subprocess.mjs, so the find always hits).
+          const defaultProfile = RAG_PROFILES.find((p) => p.name === DEFAULT_RAG_PROFILE)!;
+          const current = RAG_PROFILES.find((p) => p.name === stored.profile) ?? defaultProfile;
           const ordered = [
             current,
             ...RAG_PROFILES.filter((p) => p.name !== current.name),
@@ -908,6 +968,56 @@ export default function (pi: ExtensionAPI) {
           saveConfig(cfg);
         } catch (err) {
           notifyNotPersisted("subagent", err);
+          return;
+        }
+        ctx.ui.notify(outcome.line, "info");
+        return;
+      }
+
+      // ── okf creation: detached OKF-bundle enrichment after G runs ──
+      // Word-joined two-token subcommand (`/rag okf creation [on|off]`).
+      // Bare → status line + ctx.ui.select (CURRENT value first — the exact
+      // /rag subagent pattern; no preselect option exists in the dialog
+      // type); on|off → pure resolveOkfCreationChoice reducer (config.ts) →
+      // loadConfig copy + saveConfig + the reducer's confirmation line
+      // verbatim; anything else → the reducer's error listing `on, off`.
+      // The stored flag gates the fire-and-forget writer call in the G arm
+      // (startDetachedOkfCreation — never awaited, never injected, no UI).
+      if (cmd === "okf" && parts[1] && parts[1].toLowerCase() === "creation") {
+        const cur = loadConfig().ragOkfCreation !== false ? "on" : "off";
+        const outcome = resolveOkfCreationChoice(parts[2], cur);
+        if (outcome.kind === "error") { ctx.ui.notify(outcome.line, "error"); return; }
+        if (outcome.kind === "show") {
+          ctx.ui.notify(outcome.line, "info");
+          const chosen = await ctx.ui.select(
+            `okf-creation (creation OKF after grep runs) — current: ${outcome.on ? "on" : "off"} (Enter keeps it)`,
+            outcome.on ? ["On", "Off"] : ["Off", "On"],
+          );
+          if (chosen === undefined) return; // cancelled — no change
+          const picked = resolveOkfCreationChoice(chosen, outcome.on ? "on" : "off");
+          if (picked.kind !== "set") { ctx.ui.notify(picked.line, "error"); return; }
+          if (picked.on === outcome.on) { ctx.ui.notify(`okf-creation unchanged: ${cur}`, "info"); return; }
+          // Re-read AFTER the dialog (ctx.ui.select can take seconds) — ONLY
+          // ragOkfCreation is written on the FRESH config, same as /rag subagent.
+          const freshSelect = loadConfig();
+          freshSelect.ragOkfCreation = picked.on;
+          try {
+            saveConfig(freshSelect);
+          } catch (err) {
+            notifyNotPersisted("okf creation", err);
+            return;
+          }
+          ctx.ui.notify(picked.line, "info");
+          return;
+        }
+        // set — the value changed (an unchanged pick never writes config).
+        if ((outcome.on ? "on" : "off") === cur) { ctx.ui.notify(`okf-creation unchanged: ${cur}`, "info"); return; }
+        const fresh = loadConfig();
+        fresh.ragOkfCreation = outcome.on;
+        try {
+          saveConfig(fresh);
+        } catch (err) {
+          notifyNotPersisted("okf creation", err);
           return;
         }
         ctx.ui.notify(outcome.line, "info");
@@ -1256,7 +1366,7 @@ export default function (pi: ExtensionAPI) {
       if (cmd === "help") {
         const pad = (s: string, n: number) => s + " ".repeat(Math.max(0, n - s.length));
         const cmds: [string, string][] = [
-          ["/rag subagent [name]",    "Get/set the profile (okf-only, all-grep, grep5) — bare pops the choice list"],
+          ["/rag subagent [name]",    "Get/set the profile (okf-wiki, okf-agent, all-grep-full, grep-vector) — bare pops the choice list - bench 10q: okf-wiki 78%/1.7m/65k, okf-agent 78%/99%, 1.7m/4.1m, 65k/120k, all-grep-full 99%/4.1m/120k, grep-vector 88%/2.6m/98k"],
           ["/rag index <path>",       "Index a file or directory (builds in a secondary DB, swaps in atomically)"],
           ["/rag search <query>",     "Hybrid BM25 + vector search over the index"],
           ["/rag find <glob>",        "List indexed files matching a glob (e.g. *.ts, src/*)"],
@@ -1268,8 +1378,9 @@ export default function (pi: ExtensionAPI) {
           ["/rag ext list|add|remove|reset", "Manage the indexable file-extension allowlist"],
           ["/rag on",                 "Enable automatic RAG injection before each agent turn"],
           ["/rag off",                "Disable automatic RAG injection"],
-          ["/rag effort [level]",     "Pick the D child thinking level — bare pops ONLY the levels the child model supports"],
-          ["/rag model [ref]",        "Get/set the D child model ('session' clears) — bare pops pi's model list"],
+          ["/rag effort [level]",     "Pick the grep & expand (G) child thinking level — bare pops ONLY the levels the child model supports"],
+          ["/rag model [ref]",        "Get/set the grep & expand (G) child model ('session' clears) — bare pops pi's model list"],
+          ["/rag okf creation [on|off]", "Detached okf-creation writer enriching the OKF bundle(s) after G runs (bare = status + On/Off picker)"],
           ["/rag help",               "Show this help"],
         ];
         const COL = 36;
@@ -1286,7 +1397,7 @@ export default function (pi: ExtensionAPI) {
         // (`/rag nonsense` — an unknown subcommand — used to show status,
         // ignoring its args). Status stays reachable via plain `/rag` /
         // `/rag status` only.
-        ctx.ui.notify(`unknown /rag subcommand "${cmd}" — see /rag help`, "error");
+        ctx.ui.notify(`unknown /rag subcommand "${cmd}"${cmd === "okf" ? ` — use "/rag okf creation [on|off]"` : ""} — see /rag help`, "error");
         return;
       }
 
@@ -1299,11 +1410,11 @@ export default function (pi: ExtensionAPI) {
       if (profile.fellBack) {
         ctx.ui.notify(`[rag] stored ragProfile "${config.ragProfile}" invalid — showing "${profile.profile}" (run /rag subagent to fix)`, "warning");
       }
-      const dModel = resolveDModelDetail({ ctx, ragModel: config.ragModel });
+      const dModel = resolveGrepModelDetail({ ctx, ragModel: config.ragModel });
       // Truthful subprocess row (goal v3 PART 5, task 5 + critic findings 1
       // and 4): ONE shared reader — buildSubprocessStatusTag → effectiveFrom
       // is the same composition the hook dispatches on, so a hand-edited
-      // `"ragSubprocess": null` cannot show status `null` vs hook "D" (the
+      // `"ragSubprocess": null` cannot show status `null` vs hook "G" (the
       // normalizeRagSubprocess default); the
       // profile override is re-shown whenever it changed the value, and
       // "(hook inactive)" is appended whenever ragSubagentHookBlocking is off
@@ -1336,7 +1447,11 @@ export default function (pi: ExtensionAPI) {
           (config.ragEnabled ? th.fg("success", "enabled") : th.fg("warning", "disabled")) +
           th.fg("dim", `  ${subTag}  timeout=${config.ragSubagentHookTimeoutMs}ms  topK=${config.ragTopK}  threshold=${config.ragScoreThreshold}  alpha=${config.ragAlpha}`),
         buildProfileStatusRow(th, profile, config.ragProfile, profileMeta?.label),
-        buildDModelStatusRow(th, dModel, config.ragModel),
+        // okf-creation row: directly UNDER the ragProfile row (determinate
+        // order), same padEnd(18) label style; `!== false` = the exact hook read
+        // (an absent legacy key renders `on`).
+        buildOkfCreationStatusRow(th, config.ragOkfCreation !== false),
+        buildGrepModelStatusRow(th, dModel, config.ragModel),
       ];
 
       if (fileCount) {
@@ -1427,7 +1542,7 @@ export default function (pi: ExtensionAPI) {
     // the endpoint). EXCEPTION — a child that EXPLICITLY requested reasoning
     // this turn (pi sends top-level enable_thinking=true iff the model entry
     // declares `reasoning: true` AND the spawn passed --thinking, e.g. the
-    // METHOD-D researcher): pin the template-level switch ON instead, so its
+    // grep & expand (G) researcher): pin the template-level switch ON instead, so its
     // thinking blocks stream into the live panel. Unrequested children keep
     // the proven suppression unchanged.
     pi.on("before_provider_request", (event) => {

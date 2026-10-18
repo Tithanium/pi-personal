@@ -1,0 +1,349 @@
+I now have all the information needed. Let me compose the final payload.
+
+---
+
+# Nonlinear Large-Deflection Static Structural Analysis in ANSYS Mechanical APDL — Solution Control Commands for Robust Convergence
+
+## 1. Core Setup Commands
+
+### Enabling large-deflection (geometric nonlinearity)
+
+```apdl
+NLGEOM,ON          ! (alias: NLGEOM,1)
+```
+
+- Enables large-deflection/large-rotation or large-strain effects depending on the element type.
+- Automatically includes **stress stiffening** (geometric stiffness) effects.
+- **Must be issued in the first load step**; it cannot be changed after the first `SOLVE`.
+- For a thin plate or slender bar in bending, this is the single most important switch.
+
+> Source: `Command_Reference.txt:51992` — *"When large deflection effects are included (NLGEOM,ON), stress stiffening effects are also included automatically."*
+
+### Analysis type and basic setup
+
+```apdl
+/SOLU
+ANTYPE,STATIC      ! Static analysis
+NLGEOM,ON          ! Large-deflection effects
+```
+
+## 2. Automatic Time Stepping and Substep Control
+
+### AUTOTS — Automatic time stepping
+
+```apdl
+AUTOTS,ON          ! Automatic time-stepping (default for nonlinear)
+```
+
+- When ON, the program performs both **time-step prediction** and **time-step bisection**.
+- At the end of each substep, the next time-step size is predicted based on:
+  - Number of equilibrium iterations used in the last substep
+  - Predictions for nonlinear element status change
+  - Size of the plastic strain increment
+  - Size of the creep strain increment
+
+> Source: `Structural_Analysis_Guide.txt:13834` — *"Automatic solution control enables automatic time-stepping (AUTOTS,ON). An internal auto-time-step scheme ensures that the time-step variation is neither too aggressive (resulting in many bisection/cutbacks) nor too conservative (time-step size is too small)."*
+
+### NSUBST / DELTIM — Substep definition
+
+Two equivalent (reciprocal) ways to control substeps:
+
+```apdl
+! Option A: by number of substeps
+NSUBST,100,10000,10
+!       ^^^  ^^^^^^  ^^
+!      first  max     min (number of substeps)
+
+! Option B: by time-step size
+TIME,1.0
+DELTIM,0.01,0.001,0.02
+!       ^^^^  ^^^^^  ^^^^^
+!     starting  min   max (time-step size)
+```
+
+**Recommended practice for robust convergence on slender/thin structures:**
+- Always specify **all fields** (initial, max, min) for solution efficiency and robustness.
+- Use a reasonable initial number of substeps (e.g., 100) with a generous maximum (e.g., 10000) and a small minimum (e.g., 10).
+
+> Source: `Command_Reference.txt:54697` — *"It is recommended that all fields of this command be specified for solution efficiency and robustness."*
+> Source: `Command_Reference.txt:22055` (DELTIM) — *"For solution efficiency, specify values for all fields of this command."*
+
+### CUTCONTROL — Cutback criteria
+
+For finer control over bisections:
+
+```apdl
+CUTCONTROL,PLSLIMIT,0.15   ! Max equivalent plastic strain in a substep (default 15%)
+CUTCONTROL,DSPLIMIT,0.7    ! Max DOF increment per substep (for large-deflection)
+CUTCONTROL,CUTBACKFACTOR,0.5  ! Cutback factor (fraction to reduce time step; default 0.5)
+```
+
+- `PLSLIMIT`: If the calculated maximum plastic strain exceeds Value, the program performs a cutback.
+- `DSPLIMIT`: Maximum degree-of-freedom increment allowed within a time step.
+- `CUTBACKFACTOR`: Multiplier for reducing the time-step interval (0 < Value < 1).
+
+> Source: `Structural_Analysis_Guide.txt:13896` — *"For finer control over bisections and cutback in time-step size, use (CUTCONTROL, Lab, Value, Option). By default, for Lab = PLSLIMIT, Value is set to 15 percent."*
+
+## 3. Newton-Raphson Option (NROPT)
+
+```apdl
+NROPT,FULL          ! Full Newton-Raphson (stiffness updated every iteration) — RECOMMENDED
+! NROPT,FULL,,ON    ! Full NR with adaptive descent (for contact with friction)
+! NROPT,UNSYM       ! Full NR with unsymmetric matrices (if convergence is difficult)
+! NROPT,AUTO        ! Program-chosen (default)
+```
+
+**Key points:**
+- For large-deflection static analysis (NLGEOM,ON), **NROPT,FULL** is the standard recommendation.
+- `NROPT,MODI` and `NROPT,INIT` are **not applicable to large-deformation analyses**.
+- Try `NROPT,FULL` first; if convergence difficulties persist, try `NROPT,UNSYM`.
+- Adaptive descent (the third argument) is an alternative to line search; do **not** use both simultaneously.
+
+> Source: `Structural_Analysis_Guide.txt:13879` — *"You should first try NROPT,FULL, then try NROPT,UNSYM if you experience convergence difficulties."*
+> Source: `Structural_Analysis_Guide.txt:13871` — *"Modified (NROPT,MODI): …This option is not applicable to large-deformation analyses."*
+> Source: `Command_Reference.txt:53384` — *"NROPT (p. 1305),MODI and NROPT (p. 1305),INIT are only applicable with the sparse solver (EQSLV,SPARSE)."*
+
+## 4. Line Search (LNSRCH)
+
+```apdl
+LNSRCH,ON           ! Activate line search
+! LNSRCH,AUTO       ! Program automatically switches ON/OFF between substeps (RECOMMENDED)
+! LNSRCH,OFF        ! Do not use line search (default for non-contact problems)
+```
+
+**When to use line search for a thin plate / slender bar in bending:**
+- When the structure is **force-loaded** (as opposed to displacement-controlled).
+- When analyzing a **"flimsy" structure which exhibits increasing stiffness** (such as a fishing pole).
+- When you notice **oscillatory convergence patterns** from the program output messages.
+- The line search multiplies the calculated displacement increment by a program-calculated scale factor (0.05 < s < 1.0) when a stiffening response is detected.
+
+> Source: `Structural_Analysis_Guide.txt:15175` — *"Line search (LNSRCH) can be useful for enhancing convergence, but it can be expensive (especially with plasticity). You might consider setting line search on in the following cases: When your structure is force-loaded (as opposed to displacement-controlled). If you are analyzing a 'flimsy' structure which exhibits increasing stiffness (such as a fishing pole). If you notice (from the program output messages) oscillatory convergence patterns."*
+> Source: `Command_Reference.txt:45413` — *"LNSRCH (p. 1093),AUTO can be very efficient for problems in which LNSRCH (p. 1093) is needed at only certain substeps."*
+> Source: `Structural_Analysis_Guide.txt:13861` — *"We do not recommend activating both line search and adaptive descent simultaneously."*
+
+## 5. Convergence Criteria (CNVTOL)
+
+```apdl
+CNVTOL,F,0.005      ! Force convergence: tolerance 0.5% of applied load (default)
+CNVTOL,U,0.05       ! Displacement convergence: tolerance 5% (default)
+```
+
+**Default values (when CNVTOL is not issued):**
+- Force (F) and moment (M): **0.005 (0.5%)** — L2 norm (SRSS)
+- Displacement (U): **0.05 (5%)** — infinite norm
+- The reference value for force is the SRSS of applied loads or MINREF (default 0.01), whichever is greater.
+
+**Guidance:**
+- *"This command is usually not needed because the default convergence criteria are sufficient for most nonlinear analyses."*
+- If you need to change, **adjust TOLER, not VALUE**.
+- Tighter criteria improve accuracy but require more equilibrium iterations.
+- The program may dynamically increase the force tolerance by up to 1.66× after the 8th iteration if CNVTOL is not explicitly set.
+
+> Source: `Command_Reference.txt:17607` — *"If CNVTOL (p. 412) is not issued, the TOLER defaults are as follows: 0.005 (0.5%) for force (F) and moment (M); 0.05 (5%) for displacement (U)."*
+> Source: `Structural_Analysis_Guide.txt:13848` — *"You should almost always use force convergence checking. You can also add displacement convergence checking."*
+> Source: `Command_Reference.txt:17790` — *"This command is usually not needed because the default convergence criteria are sufficient for most nonlinear analyses."*
+
+## 6. Maximum Equilibrium Iterations (NEQIT)
+
+```apdl
+NEQIT,15            ! Maximum equilibrium iterations per substep
+! Default: 15–26 (program-chosen based on physics)
+```
+
+- If convergence criteria are not met within NEQIT iterations and AUTOTS is ON, the program attempts to **bisect**.
+- If bisection is not possible, the analysis terminates or moves on according to NCNV settings.
+
+> Source: `Command_Reference.txt:51240` — *"The maximum number of equilibrium iterations per substep is set between 15 and 26, depending on the physics of the problem."*
+> Source: `Structural_Analysis_Guide.txt:13855` — *"Automatic solution control sets the value of NEQIT to between 15 and 26 iterations, depending upon the physics of the problem. The idea is to use a small time step with fewer quadratically converging iterations."*
+
+## 7. Predictor-Corrector Option (PRED)
+
+```apdl
+PRED,ON             ! Linear predictor (default: PRED,AUTO)
+! PRED,QUADRATIC    ! Quadratic predictor (better for problems with rotational DOFs)
+! PRED,OFF          ! No prediction
+```
+
+- For **large-rotation problems** (slender bars, thin plates), the **quadratic predictor** (`PRED,QUADRATIC`) typically predicts better than the linear formulation.
+- The predictor extrapolates the solution for the start of each time step using the accumulated displacement increment over previous time steps.
+- Prediction is automatically deactivated when the time-step size is reduced greatly.
+
+> Source: `Structural_Analysis_Guide.txt:13859` — *"The quadratic extrapolation typically predicts better than the linear formulation for solutions with rotational degrees of freedom (ROTX, ROTY, ROTZ)."*
+> Source: `Command_Reference.txt:63028` — *"When performing a nonlinear analysis involving large rotations, the predictor may require using smaller substeps. If the model has rotational degrees-of-freedom, the quadratic predictor could work more efficiently than the linear predictor."*
+
+## 8. Nonconvergence Termination Control (NCNV)
+
+```apdl
+NCNV,1              ! Terminate analysis AND program execution if not converged (default)
+! NCNV,0            ! Do not terminate if not converged
+! NCNV,2            ! Terminate analysis but NOT program execution (useful in batch)
+```
+
+> Source: `Command_Reference.txt:51110` — *"0: Do not terminate the analysis if the solution fails to converge. 1: Terminate the analysis and the program execution if the solution fails to converge (default). 2: Terminate the analysis, but not the program execution, if the solution fails to converge."*
+
+## 9. Equation Solver
+
+```apdl
+EQSLV,SPARSE        ! Sparse direct solver (default; recommended for beam/shell structures)
+```
+
+For beam/shell or thin-plate structures, **use the sparse direct solver**. For large 3D solid models (>200,000 DOF), the PCG solver may be faster.
+
+> Source: `Structural_Analysis_Guide.txt:13831` — *"If it is a beam/shell or beam/shell and solid structure, use the sparse direct solver."*
+
+## 10. Output and Monitoring
+
+```apdl
+OUTRES,ALL,ALL      ! Save results data for each substep to .rst
+OUTPR,ALL,-1        ! Full output listing (or use default)
+NLHIST,NSOL,,,,node ! Monitor nodal solution during solution (optional)
+```
+
+## 11. Complete Template: Thin Plate / Slender Bar in Bending
+
+```apdl
+! --- BUILD MODEL (PREP7) ---
+/PREP7
+! ... geometry, material, meshing ...
+FINISH
+
+! --- SOLUTION ---
+/SOLU
+ANTYPE,STATIC       ! Static analysis
+NLGEOM,ON           ! *** Large-deflection effects (MUST be in first load step) ***
+
+! --- Load Step 1 ---
+TIME,1.0            ! Time at end of load step
+NSUBST,100,10000,10 ! Initial=100, Max=10000, Min=10 substeps
+! (equivalently: DELTIM,0.01,0.0001,0.02)
+
+AUTOTS,ON           ! Automatic time-stepping with bisection
+KBC,0               ! Ramped loading within load step (default)
+
+NROPT,FULL          ! Full Newton-Raphson (tangent stiffness updated every iteration)
+LNSRCH,AUTO         ! Line search: let program decide (or LNSRCH,ON for force-loaded flimsy structures)
+PRED,QUADRATIC      ! Quadratic predictor (better for large rotations)
+NEQIT,15            ! Max equilibrium iterations per substep (default range: 15–26)
+
+! Convergence criteria (defaults are fine; shown for reference):
+! CNVTOL,F,0.005    ! Force convergence: 0.5% (default)
+! CNVTOL,U,0.05     ! Displacement convergence: 5% (default)
+
+CUTCONTROL,PLSLIMIT,0.15  ! Max plastic strain per substep (default 15%)
+NCNV,2              ! Terminate analysis but not program on nonconvergence (batch-friendly)
+
+OUTRES,ALL,ALL      ! Save results every substep
+EQSLV,SPARSE        ! Sparse direct solver (default for shell/beam)
+
+! --- Apply loads and constraints ---
+D,...               ! Constraints
+F,...               ! Applied forces
+SF,...              ! Surface loads
+! ...
+
+! --- SOLVE ---
+SOLVE
+
+! --- POSTPROCESS ---
+FINISH
+/POST1
+SET,last
+PLDISP,1
+PLNSOL,S,EQV
+FINISH
+```
+
+## 12. Worked Example: Post-Buckling of a Ring-Stiffened Cylinder (TD-21)
+
+From `Exemples_ANSYS/td-21/buckling.dat` — a thin-walled shell structure subjected to external pressure:
+
+```apdl
+/solu
+antype,static
+nlgeom,on                          ! Large deflection is activated
+pred,on                            ! No prediction occurs (PRED,ON = linear)
+time,1
+nsubst,100,10000,10                ! Initial=100, Max=10000, Min=10
+rescontrol,define,all,1
+outres,all,all
+ncnv,2                             ! Do not terminate the program if solution diverges
+solve
+finish
+
+/solu                              ! Restart with stabilization for post-buckling
+antype,,restart,1,10
+nsubst,100,50000,10
+stabilize,constant,energy,0.00012  ! Nonlinear stabilization (energy ratio)
+solve
+```
+
+## 13. Advanced: Nonlinear Stabilization for Unstable Problems
+
+If the thin plate or slender bar undergoes **snap-through** or **post-buckling** (negative slope on load-deflection curve), convergence will fail with standard NR. Two techniques:
+
+### Nonlinear Stabilization (STABILIZE)
+```apdl
+STABILIZE,CONSTANT,ENERGY,0.00012  ! Constant stabilization, energy-dissipation ratio
+! STABILIZE,REDUCE,DAMPING,value   ! Reduced stabilization with damping factor
+```
+
+### Arc-Length Method (ARCLEN)
+```apdl
+ARCLEN,ON,1.0,0.01                 ! Activate arc-length (max/min radius)
+ARCTRM,,,1.0                       ! Termination criteria
+```
+
+**Important incompatibility:** When the arc-length method is active, you **cannot** use:
+- `LNSRCH` (line search)
+- `PRED` (predictor)
+- `AUTOTS` / `DELTIM` (automatic time-stepping)
+- `NROPT,,,ON` (adaptive descent)
+- `TIMINT` (time-integration effects)
+- `CNVTOL,U` (displacement-based convergence — use force criteria only)
+
+> Source: `Structural_Analysis_Guide.txt:14877` — *"When the arc-length method is active, do not use line search (LNSRCH), the predictor (PRED), adaptive descent (NROPT,,,ON), automatic time-stepping (AUTOTS, DELTIM), or time-integration effects (TIMINT). Likewise, do not try to base convergence on displacement (CNVTOL,U); instead, use the force criteria (CNVTOL,F)."*
+
+## 14. Summary Table of Solution Control Commands
+
+| Command | Purpose | Recommended Setting |
+|---------|---------|-------------------|
+| `NLGEOM` | Large-deflection effects | `NLGEOM,ON` |
+| `ANTYPE` | Analysis type | `ANTYPE,STATIC` |
+| `AUTOTS` | Automatic time-stepping | `AUTOTS,ON` (default) |
+| `NSUBST` / `DELTIM` | Substep size control | All fields specified (e.g., `NSUBST,100,10000,10`) |
+| `NROPT` | Newton-Raphson option | `NROPT,FULL` (try `UNSYM` if difficulties) |
+| `LNSRCH` | Line search | `LNSRCH,AUTO` or `LNSRCH,ON` for force-loaded flimsy structures |
+| `PRED` | Predictor-corrector | `PRED,QUADRATIC` (for large rotations) |
+| `NEQIT` | Max equilibrium iterations | `NEQIT,15` (default 15–26) |
+| `CNVTOL` | Convergence criteria | Default (0.5% force, 5% displacement) |
+| `CUTCONTROL` | Cutback criteria | `CUTCONTROL,PLSLIMIT,0.15` |
+| `NCNV` | Nonconvergence behavior | `NCNV,2` (batch) or `NCNV,1` (default) |
+| `KBC` | Load application | `KBC,0` (ramped) |
+| `EQSLV` | Equation solver | `EQSLV,SPARSE` (default for shells/beams) |
+| `OUTRES` | Results output | `OUTRES,ALL,ALL` |
+| `STABILIZE` | Nonlinear stabilization (if unstable) | `STABILIZE,CONSTANT,ENERGY,0.0001` |
+| `ARCLEN` | Arc-length method (if post-buckling) | `ARCLEN,ON` (incompatible with LNSRCH/PRED/AUTOTS) |
+
+## 15. Key References in the Corpus
+
+| File | Section | Topic |
+|------|---------|-------|
+| `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt` | §8.6 (line 13809) | Performing a Nonlinear Static Analysis |
+| `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt` | §8.6.2.3 (line 13834) | Automatic Time-Stepping, Convergence Criteria, NEQIT, Predictor, Line Search, Cutback |
+| `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt` | §8.6.3.1.2 (line 13870) | Newton-Raphson Option details |
+| `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt` | §8.11 (line 14600) | Unstable Structures (stabilization, arc-length) |
+| `ANSYS_Mechanical_APDL_Structural_Analysis_Guide.txt` | §8.12 (line 14970) | Guidelines for Nonlinear Analysis (convergence tips) |
+| `Ansys_Mechanical_APDL_Command_Reference.txt` | line 51992 | NLGEOM command |
+| `Ansys_Mechanical_APDL_Command_Reference.txt` | line 45413 | LNSRCH command |
+| `Ansys_Mechanical_APDL_Command_Reference.txt` | line 53384 | NROPT command |
+| `Ansys_Mechanical_APDL_Command_Reference.txt` | line 9983 | AUTOTS command |
+| `Ansys_Mechanical_APDL_Command_Reference.txt` | line 17607 | CNVTOL command |
+| `Ansys_Mechanical_APDL_Command_Reference.txt` | line 51240 | NEQIT command |
+| `Ansys_Mechanical_APDL_Command_Reference.txt` | line 19445 | CUTCONTROL command |
+| `Ansys_Mechanical_APDL_Command_Reference.txt` | line 51110 | NCNV command |
+| `Ansys_Mechanical_APDL_Command_Reference.txt` | line 63008 | PRED command |
+| `Ansys_Mechanical_APDL_Command_Reference.txt` | line 54697 | NSUBST command |
+| `Ansys_Mechanical_APDL_Command_Reference.txt` | line 22055 | DELTIM command |
+| `ANSYS_Mechanical_APDL_Theory_Reference.txt` | line 30227 | Line search algorithm details |
+| `Exemples_ANSYS/td-21/buckling.dat` | — | Worked example: post-buckling with stabilization |
+| `okf/topics/large-displacement-nlgeom.md` | — | Curated topic on NLGEOM with 10 tutorial examples |
