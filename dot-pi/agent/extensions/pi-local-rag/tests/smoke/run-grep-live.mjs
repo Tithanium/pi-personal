@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // run-grep-live.mjs — proof-of-detection for the G-path LIVE display freeze
-// (hook-spawned subagent `rag-d` shows only the static call header +
+// (hook-spawned subagent `rag-grep-expand` shows only the static call header +
 // `(no output)` + pending row, never grows, in a REAL interactive session).
 //
 // WHY EXISTING CHECKS MISS IT (headless ≠ real session):
@@ -258,7 +258,7 @@ check("G2 no factory render throw (a throw = frozen widget in the real TUI)", fa
 
 check("G3 first frame self-describing: call header + prompt + pending row", (() => {
   const t = texts[0] ?? "";
-  return t.includes("subagent rag-d [user]") && t.includes(PROMPT.slice(0, 40)) &&
+  return t.includes("subagent rag-grep-expand [user]") && t.includes(PROMPT.slice(0, 40)) &&
     t.includes("escape cancels only the subagent");
 })(), JSON.stringify((texts[0] ?? "").split("\n").map(s => s.slice(0, 60)).join(" | ").slice(0, 160)));
 
@@ -359,7 +359,7 @@ try { modelsDoc = JSON.parse(readFileSync(join(homedir(), ".pi", "agent", "model
   const traceTail = readOpt(join(homedir(), ".pi", "rag", "logs", "live-display.log")) ?? "";
   // Only lines AFTER this run's own `run start` marker count (stale history
   // from earlier runs of this suite must not satisfy the check).
-  const runStart = traceTail.lastIndexOf("run start label=rag-d");
+  const runStart = traceTail.lastIndexOf("run start label=rag-grep-expand");
   const tail = runStart >= 0 ? traceTail.slice(runStart) : "";
   const hit = tail.lastIndexOf("role=assistant blocks=2 [thinking,toolCall]");
   check("T5 permanent trace logs the assistant block TYPE LIST (blocks=2 [thinking,toolCall])",
@@ -389,7 +389,7 @@ try { modelsDoc = JSON.parse(readFileSync(join(homedir(), ".pi", "agent", "model
     argvMain ? `argv=${JSON.stringify(argvMain.slice(1, 16))}` : "no .argv.json written by the child");
 
   const traceLog = readOpt(join(homedir(), ".pi", "rag", "logs", "live-display.log")) ?? "";
-  const rsIdx = traceLog.lastIndexOf("run start label=rag-d");
+  const rsIdx = traceLog.lastIndexOf("run start label=rag-grep-expand");
   const rsLine = rsIdx >= 0 ? traceLog.slice(rsIdx, traceLog.indexOf("\n", rsIdx)) : "";
   check("U2 trace `run start` extended with model=… thinking=… (line carries both)",
     /model=\S+/.test(rsLine) && /thinking=\S+/.test(rsLine) &&
@@ -508,7 +508,7 @@ try {
     prompt: PROMPT,
     ctx: makeCtx(),
     timeoutMs: 30_000,
-    label: "rag-d",
+    label: "rag-grep-expand",
     agent: { systemPrompt: dmod.buildGrepSystemPrompt(["C:/corpus/ref"]), tools: dmod.GREP_TOOLS, model: dmod.GREP_MODEL, filePath: "" },
     taskBody: dmod.buildGrepTask(PROMPT),
     signal: ctrl.signal,

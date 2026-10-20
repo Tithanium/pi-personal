@@ -39,8 +39,8 @@
  *      for plan != "run"): plan.kind === "run" AND dominant = the suite
  *      corpus's own okf bundle AND that bundle's index.md demonstrably carries
  *      a distinctive question term. Then runSubprocessOkfOnly(okf-agent) with
- *      the LIVE production cap `ragSubagentHookTimeoutMs` (900 000 ms — NOT the
- *      300 000 test budget): payload line 1 = `OKF bundles: …`, ≥ 1 file:line
+ *      the LIVE production cap `ragSubagentHookTimeoutMs` (30 min = 1 800 000 ms
+ *      — NOT the 300 000 test budget): payload line 1 = `OKF bundles: …`, ≥ 1 file:line
  *      cite, non-UNRELATED; ONE targeted retry max (attemptLoop protocol).
  *      MODEL ALIGNMENT (test-only fix): the headless ctx stub below has NO
  *      model registry, so resolveGrepModel would fall through to
@@ -89,8 +89,8 @@ const USAGE_LOG = join(agentDir, "extensions", "subagent", "usage-log.jsonl");
 const RAG_CONFIG = join(homedir(), ".pi", "rag", "config.json");
 
 // Scenarios A/B only (both already proven live). Scenario C mirrors the
-// PRODUCTION cap instead: live config ragSubagentHookTimeoutMs = 900 000 ms
-// (index.ts:314 passes it straight into runSubprocessOkfOnly's timeoutMs).
+// PRODUCTION cap instead: live config ragSubagentHookTimeoutMs = 1 800 000 ms
+// (30 min, index.ts:314 passes it straight into runSubprocessOkfOnly's timeoutMs).
 const TIMEOUT_MS = 300_000;
 // Adapter flag: `--only-c` skips the ALREADY-PROVEN scenarios A/B and executes
 // only scenario C (the newly fixed matched branch) — used for dedicated C runs.
@@ -423,11 +423,11 @@ try {
         const qst = picked.question;
         const planC = picked.plan;
         // LIVE production cap, mirroring index.ts:314 (config.ragSubagentHookTimeoutMs
-        // → runSubprocessOkfOnly timeoutMs): live value 900 000 ms — NOT the
-        // 300 000 test budget that prematurely capped the previous run.
+        // → runSubprocessOkfOnly timeoutMs): live value 1 800 000 ms (30 min) —
+        // NOT the 300 000 test budget that prematurely capped the previous run.
         const cTimeoutMs = Number.isFinite(Number(cfg?.ragSubagentHookTimeoutMs)) && Number(cfg.ragSubagentHookTimeoutMs) > 0
           ? Number(cfg.ragSubagentHookTimeoutMs)
-          : 900_000;
+          : 1_800_000;
         // MODEL ALIGNMENT — resolve the settings default model FIRST and pass
         // it as `model:` (top of resolveGrepModel precedence), exactly the value
         // production's ctx.model would resolve to; printed on the gate line.
@@ -460,7 +460,7 @@ try {
           prompt: qst.text,
           ctx: makeCtx(),
           trackedPaths: tracked, // the FULL production list, as the hook passes it
-          timeoutMs: cTimeoutMs, // LIVE production ragSubagentHookTimeoutMs (900 000), not TIMEOUT_MS
+          timeoutMs: cTimeoutMs, // LIVE production ragSubagentHookTimeoutMs (1 800 000 = 30 min), not TIMEOUT_MS
           thinkingLevel: "off",
           model: cModel, // FIRST precedence in resolveGrepModel — the settings default
           // production's real ctx.model carries (stub registry has none → GREP_MODEL otherwise)

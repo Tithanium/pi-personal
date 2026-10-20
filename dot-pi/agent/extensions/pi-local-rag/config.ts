@@ -13,8 +13,8 @@ export interface RagConfig {
   excludePatterns: string[];   // gitignore-style path patterns
   // Opt IN to the BLOCKING subprocess dispatch from the before_agent_start
   // hook. Default false = the hook injects NOTHING (only stale-index
-  // detection runs — the legacy inline auto-injection path was removed in
-  // goal v3 PART 4 step 2). true enables the subprocess spawn (blocks the
+  // detection runs — there is no inline auto-injection path, the hook never
+  // spawns a child on its own). true enables the subprocess spawn (blocks the
   // turn), hard-capped by ragSubagentHookTimeoutMs (timeout/failure → the
   // hook injects nothing and never blocks the session).
   ragSubagentHookBlocking: boolean;
@@ -22,13 +22,13 @@ export interface RagConfig {
   // Injection subprocess selection. The before_agent_start hook dispatches to
   // the configured subprocess; every arm shares the SAME injection contract
   // (<rag-context>, display:false, run.ok success gate, empty → nothing, hard
-  // overall timeout). Survivors of goal v3 PART 4 step 3: "G" (production —
-  // the grep & expand process, formerly codenamed "D"), "S" (smoke);
-  // "A"/"B"/"C"/"EF" were removed — normalizeRagSubprocess maps any stored
-  // legacy value to "G": "A"/"B"/"C"/"EF" with one stderr note, the old
-  // "D" code SILENTLY (pure rename, no behavior change — a stored
-  // "ragSubprocess": "D" keeps working through the alias, never a removed
-  // branch). The Okf profiles ("okf-wiki" / "okf-agent") WIN over this value (see
+  // overall timeout). Current dispatch tokens: "G" (production — the all-grep
+  // agent, the grep & expand process; the stored token "d" is an accepted
+  // alias of "G"), "S" (smoke). normalizeRagSubprocess folds stored legacy
+  // codes A/B/C/EF into "G" with one stderr note, while a stored "d"
+  // SILENTLY normalizes to "G" (accepted alias — no note, no behavior change:
+  // a stored "ragSubprocess": "D" keeps working).
+  // The Okf profiles ("okf-wiki" / "okf-agent") WIN over this value (see
   // effectiveSubprocess below).
   ragSubprocess: "G" | "S";
   // grep & expand child reasoning level for the NEXT run — written by `/rag effort
@@ -46,7 +46,7 @@ export interface RagConfig {
   ragModel: string;
   // Persistent subagent dispatch PROFILE (`/rag subagent [name]`). One of
   // RAG_PROFILES names; invalid stored values fall back to the DEFAULT (okf-agent) + one
-  // warn line (normalizeRagProfile). Dispatch (goal v3 PART 5, task 5):
+  // warn line (normalizeRagProfile). Dispatch contract:
   // "okf-wiki" / "okf-agent" WIN over ragSubprocess → the Okf child (subprocessOkf.ts) —
   // see effectiveSubprocess below; every other profile keeps the ragSubprocess
   // dispatch unchanged in index.ts.
@@ -173,7 +173,7 @@ export function resolveProfileChoice(input: string | undefined, current: string)
     return {
       kind: "set",
       profile: match.name,
-      // Truthfulness (goal v3 PART 5, task 5): the profile NOW drives
+      // Truthfulness: the profile NOW drives
       // dispatch — any Okf-family member switches the child (the profile
       // selects the variant), the others keep ragSubprocess (2026-10-17:
       // membership test replaces `=== "okf-only"` for the appended rows).
@@ -204,17 +204,18 @@ export function normalizeRagProfile(raw: string | undefined): { profile: string;
 }
 
 /**
- * Pure profile → subprocess mapping — THE dispatch contract (goal v3 PART
- * 5, task 5, extended 2026-10-17): any profile in OKF_VARIANT_PROFILES
- * ("okf-only", "okf-wiki", "okf-inline", "okf-agent") WINS over the ragSubprocess config
- * and spawns the Okf-family child (display token "Okf", subprocessOkf.ts —
- * the profile name selects the per-variant prompt/tools/cap); every other
- * profile (all-grep-full, grep-vector) keeps whatever ragSubprocess holds untouched
- * (default "G" — the grep & expand researcher, the process formerly
- * codenamed "D"). The ragSubprocess argument runs through the SAME
- * read-time normalization the hook dispatches on (normalizeRagSubprocess:
- * A/B/C/EF and the old "D" all resolve to "G"), so a raw legacy value
- * never leaks — effectiveSubprocess("all-grep-full", "D"|"EF") returns "G".
+ * Pure profile → subprocess mapping — THE dispatch contract: any profile in
+ * OKF_VARIANT_PROFILES ("okf-wiki", "okf-agent") WINS over the ragSubprocess
+ * config and spawns the Okf-family child (display token "Okf",
+ * subprocessOkf.ts — the profile name selects the per-variant
+ * prompt/tools/cap); every other profile (all-grep-full, grep-vector)
+ * dispatches to the all-grep agent and keeps whatever ragSubprocess holds
+ * untouched (default "G" — the grep & expand researcher; the stored token
+ * "d" is an accepted alias of "G"). The ragSubprocess argument runs through
+ * the SAME read-time normalization the hook dispatches on
+ * (normalizeRagSubprocess: stored legacy codes A/B/C/EF/D all normalize to
+ * "G"), so a raw stored value never leaks —
+ * effectiveSubprocess("all-grep-full", "D"|"EF") returns "G".
  * A STORED legacy "all-grep" never reaches this function at all:
  * normalizeRagProfile falls back to DEFAULT (okf-agent) with fellBack=true,
  * the same as any stale name.
@@ -227,15 +228,14 @@ export function effectiveSubprocess(profile: string, ragSubprocess: string): str
 }
 
 /**
- * Read-time normalization of the STORED ragSubprocess (goal v3 PART 4 step 3,
- * back-compat; extended by the D → G RENAME round): the A/B/C/EF pipelines
- * were REMOVED from the dispatch. A stored legacy value in {A,B,C,EF} (any
- * case) resolves to "G" (the grep & expand researcher) with
- * `fellBack: true`, so the caller prints exactly ONE stderr note and dispatch
- * never reaches a removed branch. The old codename "D" is a SILENT alias of
- * "G": same result, `fellBack: false` — a pure rename with NO stderr note and
- * NO behavior change (the live ~/.pi/rag/config.json still storing
- * "ragSubprocess": "D" keeps working). "g"/"s" pass through unchanged; an
+ * Read-time normalization of the STORED ragSubprocess (back-compat): the
+ * dispatch understands only the CURRENT tokens, so every stored legacy value
+ * is folded at read time. A stored legacy value in {A,B,C,EF} (any case)
+ * resolves to "G" (the all-grep agent) with `fellBack: true`, so the caller
+ * prints exactly ONE stderr note; the stored token "d" is a SILENT accepted
+ * alias of "G": same result, `fellBack: false` — NO stderr note and NO
+ * behavior change (a live ~/.pi/rag/config.json still storing
+ * "ragSubprocess": "D" keeps working through the alias). "g"/"s" pass through unchanged; an
  * absent/null key quietly defaults to "G" (a fresh config is normal); any
  * other non-empty garbage also falls back with one note. String() coercion
  * (like normalizeRagProfile): a hand-edited number-typed value must NEVER
@@ -247,8 +247,8 @@ export function normalizeRagSubprocess(raw: unknown): { sub: "G" | "S"; fellBack
   if (!stored) return { sub: "G", fellBack: false };
   const lower = stored.toLowerCase();
   // Canonical display casing: the status tag and every log line must print
-  // "G"/"S", never the lowercased input. "d" = SILENT legacy alias of the
-  // renamed process G (no note — pure rename).
+  // "G"/"S", never the lowercased input. "d" = SILENT accepted alias of "G"
+  // (the stored token "d" normalizes to the all-grep agent, no note).
   if (lower === "g" || lower === "d") return { sub: "G", fellBack: false };
   if (lower === "s") return { sub: "S", fellBack: false };
   if (LEGACY_RAG_SUBPROCESS.has(lower)) return { sub: "G", fellBack: true, stored };
@@ -266,12 +266,12 @@ export function subprocessDisplayName(token: string): string {
 }
 
 /**
- * ONE shared profile → effective-subprocess reader (critic finding 4): the
- * before_agent_start hook dispatch and the `/rag status` row must derive the
- * subprocess from the SAME composition — normalizeRagProfile + the pure
- * effectiveSubprocess mapping + the normalizeRagSubprocess read (a stored
- * legacy A/B/C/EF value — or NULL — resolves to "G" (the old "D" code is a
- * silent alias), never to `null` and never to a removed branch) — otherwise a
+ * ONE shared profile → effective-subprocess reader: the before_agent_start
+ * hook dispatch and the `/rag status` row must derive the subprocess from
+ * the SAME composition — normalizeRagProfile + the pure effectiveSubprocess
+ * mapping + the normalizeRagSubprocess read (a stored legacy A/B/C/EF value —
+ * or NULL — resolves to "G"; the stored token "d" is a silent accepted
+ * alias), never to `null` — otherwise a
  * hand-edited `"ragSubprocess": null` shows status `null` while the hook
  * would spawn "G". BOTH sites call this; nothing else re-derives the value.
  */
@@ -293,15 +293,14 @@ export function effectiveFrom(
 
 /**
  * The composed `subprocess=…` fragment of the `/rag status` "RAG injection:"
- * row — the status site's use of the shared effectiveFrom() reader (critic
- * finding 4: single source with the hook) plus the two truthfulness markers
- * (critic finding 1):
+ * row — the status site's use of the shared effectiveFrom() reader (ONE
+ * source with the hook) plus the two truthfulness markers:
  *   - profile override: ` (ragSubprocess=X overridden by profile)` iff the
  *     PROFILE changed the value (compared against the normalized
  *     normalizeRagSubprocess value — the same read the hook dispatches on,
  *     so a hand-edited null/legacy value never claims a bogus override); the
- *     fragment prints the NORMALIZED short code ("G"/"S") — never the old
- *     "D" codename, never a raw legacy letter);
+ *     fragment prints the NORMALIZED short code ("G"/"S") — never a raw
+ *     stored token, never a raw legacy letter);
  *   - ` (hook inactive)` whenever ragSubagentHookBlocking !== true — the whole
  *     dispatch block sits behind that gate, so NO subprocess value would run
  *     and the widget must not print one as active.
@@ -314,7 +313,7 @@ export function buildSubprocessStatusTag(
 ): string {
   const { effective, sub } = effectiveFrom(config);
   // Compare the SHORT codes (both sides live in token space — effective is
-  // "G"/"S"/"Okf" AFTER the D→G rename), then render the name.
+  // "G"/"S"/"Okf"), then render the name.
   const overridden = effective !== sub
     ? ` (ragSubprocess=${sub} overridden by profile)`
     : "";
@@ -399,9 +398,9 @@ export function loadConfig(): RagConfig {
     // — JSON.parse throws on it, and the old catch silently fell back to
     // defaults, ignoring every live value).
     const parsed = JSON.parse(readFileSync(cfgFile, "utf-8").replace(/^\uFEFF/, ""));
-    // Stale-key whitelist (goal v3 PART 4 step 5): the schema was shrunk to
-    // the G/S/Okf surface — keys of REMOVED pipelines (and any unknown junk)
-    // are silently ignored instead of surviving the old spread. A stored
+    // Stale-key whitelist: the config schema is exactly the G/S/Okf surface
+    // — keys outside it (stale pipeline keys, any unknown junk) are silently
+    // ignored instead of surviving the spread. A stored
     // config that still carries stale keys loads fine and yields EXACTLY the
     // current default key set (known overrides applied, missing keys from
     // defaults); the live config file itself is never rewritten by a read.

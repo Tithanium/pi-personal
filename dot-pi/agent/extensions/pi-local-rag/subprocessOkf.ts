@@ -1,5 +1,6 @@
 /**
- * subprocessOkf.ts — the `Okf_only_rag` child (goal v3 PART 5, task 5 STEP 2).
+ * subprocessOkf.ts — the Okf-family child: the OKF-BASED agent (profile
+ * `okf-wiki`) and the OKF-THEN-ALL-GREP router (profile `okf-agent`).
  *
  * The Okf-family profiles — `okf-wiki` (scored wiki funnel) and `okf-agent`
  * (the ROUTER: the wiki funnel FIRST on a matched plan, the grep-all-rag
@@ -47,8 +48,11 @@ import type { SubagentFrameData } from "./subagentFrame.ts";
 import { runVisibleSubagent, type SmokeRunResult } from "./subprocessSmoke.ts";
 import { GREP_THINKING_LEVEL, GREP_UNRELATED, resolveGrepModel } from "./subprocessGrep.ts";
 import { shortlistWikiConcepts, type WikiScoredConcept } from "./wikiShortlist.ts";
+import { ragEcho, type RagTerminalCtx } from "./ragTerminal.ts";
+import { loadConfig } from "./config.ts";
+import { startDetachedOkfCreation } from "./okfCreation.ts";
 
-/** Raw, read-only tool allowlist for the Okf child ONLY (critic finding 6):
+/** Raw, read-only tool allowlist for the Okf child ONLY:
  *  the deterministic funnel (index.md → frontmatter → targeted grep) never
  *  needs `bash`, and a mutating capability held behind prose-only prohibition
  *  is the wrong default for a strict read-only child. G keeps its own
@@ -59,7 +63,7 @@ export const OKF_TOOLS: string[] = ["read", "grep", "find", "ls"];
 
 /** Router allowlist for the `okf-agent` variant ONLY — deliberately a
  *  SEPARATE array (never the OKF_TOOLS reference): the probe still runs on
- *  raw read/grep/find/ls, but the fallback STEP 2 needs the pi-local-rag
+ *  raw read/grep/find/ls, but the fallback branch needs the pi-local-rag
  *  extension's `subagent` tool to launch the grep-all-rag researcher
  *  (agents/grep-all-rag.md frontmatter mirrors this list). Extensions
  *  auto-load in `-p` children, so `subagent` resolves when allowlisted. */
@@ -126,7 +130,7 @@ export function resolveOkfVariant(profile: string | undefined): OkfVariantSpec {
   return OKF_VARIANTS[key] ?? OKF_VARIANTS["okf-wiki"];
 }
 
-// ─── payload budget enforcement (critic finding 3) ───────────────────────────
+// ─── payload budget enforcement ──────────────────────────────────────────────
 
 /** The truncation marker for a given cap — the default (10 KB) value is
  *  byte-identical to the pre-variant OKF_TRUNCATION_MARKER (tests + payloads
@@ -189,7 +193,7 @@ export function discoverOkfBundles(trackedPaths: readonly string[]): string[] {
       // missing/unreadable entry — skip, never throw (discovery is total)
     }
   }
-  // Dedupe on the NORMALIZED absolute path, case-folded (critic finding 10):
+  // Dedupe on the NORMALIZED absolute path, case-folded:
   // on Windows the same bundle can arrive as case/relative variants of one
   // path — raw-string dedupe would let it enter the ranking (and score) twice.
   const seen = new Map<string, string>();
@@ -222,7 +226,7 @@ export const OKF_STOPWORDS: ReadonlySet<string> = new Set([
   "please", "tell", "show", "example", "examples",
 ]);
 
-/** Diacritic fold (critic finding 2): NFKD-normalize then strip combining
+/** Diacritic fold: NFKD-normalize then strip combining
  *  marks, so `élasticité` → `elasticite` instead of the mangled `lasticit`
  *  the raw /[^a-z0-9]+/ split produced. Applied to BOTH sides of the affinity
  *  scoring (question terms and index tokens). */
@@ -254,7 +258,7 @@ export interface OkfIndexDoc { path: string; text: string }
  * iff `W === T` or (`T.length ≥ 5` && `W.startsWith(T)` — the light stem,
  * catching "problem(s)" but never a bare 3–4-char prefix like
  * "mesh" ⊄ "meshing"). Both question terms and index tokens are
- * diacritic-folded first (foldDiacritics, critic finding 2), so
+ * diacritic-folded first (foldDiacritics), so
  * `élasticité` in an index answers an `elasticite` question term.
  */
 export function countQuestionHits(question: string, indexText: string): Map<string, number> {
@@ -320,8 +324,8 @@ export function scoreBundleIndexDocs(
  * which PRINTS the per-question scores): in-topic dominant scores run ≥ 12.36
  * (suite min, fedoo_stresseq_nlgeom) while the two "unrelated" suite
  * questions reach ≤ 6.18 (max TOTAL across both bundles) — 10 sits between
- * with ≥ 18 % headroom on the low side and ≥ 38 % on the high side; RE-RUN
- * after critic finding 2 (diacritic fold) kept both bounds (min 12.36 /
+ * with ≥ 18 % headroom on the low side and ≥ 38 % on the high side; a RE-RUN
+ * with the diacritic fold kept both bounds (min 12.36 /
  * max 6.18, identical to one decimal), so the floor stays 10. It also
  * holds for a single-bundle config (N=1 scores = raw hits: unrelated ≤ 9,
  * in-topic ≥ 18).
@@ -342,13 +346,13 @@ export const OKF_SECONDARY_MARGIN = 0.7;
 export interface OkfBundleScore {
   path: string;
   score: number;
-  /** Why the score is 0 despite a readable bundle (e.g. oversized index.md —
-   *  critic finding 7). Surfaced in planOkfRun's degraded note. */
+  /** Why the score is 0 despite a readable bundle (e.g. oversized index.md).
+   *  Surfaced in planOkfRun's degraded note. */
   note?: string;
 }
 
-/** Max bytes of a bundle index.md read on the hook's event loop (critic
- *  finding 7): unbounded readFileSync before the panel exists is a stall
+/** Max bytes of a bundle index.md read on the hook's event loop:
+ *  unbounded readFileSync before the panel exists is a stall
  *  risk — above this cap the bundle scores 0 (the same degradation as a
  *  missing index: it can never win the dominant slot), with an explanatory
  *  note on the score. 16 KB ≈ 2× the biggest real index (fedoo ≈ 8.4 KB). */
@@ -383,8 +387,8 @@ export function selectOkfBundlesFromScores(
 /** fs ranking: read every bundle's `index.md` (a missing/unreadable map
  *  scores 0 — a bundle without its map can never win the dominant slot,
  *  which correctly degrades toward the UNRELATED edge; an index.md above
- *  OKF_INDEX_SCAN_CAP is likewise NOT read — scored 0 with a note, critic
- *  finding 7), then the mini-BM25 above; sorted score DESC, path ASC
+ *  OKF_INDEX_SCAN_CAP is likewise NOT read — scored 0 with a note),
+ *  then the mini-BM25 above; sorted score DESC, path ASC
  *  (deterministic tie-break). */
 export function rankOkfBundles(
   bundles: readonly string[],
@@ -457,15 +461,18 @@ export function planOkfRun(trackedPaths: readonly string[], question: string): O
 
 // ─── D4 — freshness header (payload line 1) ───────────────────────────────────
 
-function bundleStamp(filePath: string): string {
+function bundleStamp(filePath: string, ctx?: RagTerminalCtx): string {
   try {
     return statSync(filePath).mtime.toISOString().slice(0, 10);
   } catch (err) {
-    // Degrade to "unknown", but never INVISIBLY (critic finding 11): one
-    // stderr line, never a throw (a missing log.md is a normal absence — the
-    // line disambiguates it from a permission/stat failure on index.md).
-    process.stderr.write(
-      `[rag] okf freshness stamp unavailable — ${filePath}: ${err instanceof Error ? err.message : String(err)}\n`,
+    // Degrade to "unknown", but never INVISIBLY: ONE
+    // report through the mode-gated channel (stderr in print, warning toast
+    // in the TUI), never a throw (a missing log.md is a normal absence — the
+    // note disambiguates it from a permission/stat failure on index.md).
+    ragEcho(
+      ctx,
+      `[rag] okf freshness stamp unavailable — ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
+      "warning",
     );
     return "unknown";
   }
@@ -477,9 +484,9 @@ function bundleStamp(filePath: string): string {
  * model can weigh staleness without opening the bundle. The child is told to
  * start its final message with EXACTLY this line.
  */
-export function buildOkfFreshnessHeader(bundles: readonly string[]): string {
+export function buildOkfFreshnessHeader(bundles: readonly string[], ctx?: RagTerminalCtx): string {
   const parts = bundles.map(
-    (b) => `${b} (index.md ${bundleStamp(join(b, "index.md"))}, log.md ${bundleStamp(join(b, "log.md"))})`,
+    (b) => `${b} (index.md ${bundleStamp(join(b, "index.md"), ctx)}, log.md ${bundleStamp(join(b, "log.md"), ctx)})`,
   );
   return `OKF bundles: ${parts.join(" | ")}`;
 }
@@ -491,7 +498,7 @@ export function buildOkfFreshnessHeader(bundles: readonly string[]): string {
  *  buildOkfAgentFallbackTask — this builder's output stays byte-identical). */
 const OKF_TASK_FENCES = ["<<<PROMPT", "PROMPT", ">>>"];
 
-/** FENCE SAFETY (critic finding 8) — the SHARED fence-safe copy of a user
+/** FENCE SAFETY — the SHARED fence-safe copy of a user
  *  prompt: a user-prompt line EQUAL to one of the heredoc tokens
  *  (`<<<PROMPT`, `PROMPT`, `>>>`) would otherwise terminate the fence early
  *  and let the trailing instruction read as user text — each such inner line
@@ -598,11 +605,10 @@ RULES
  * planOkfRun did NOT return "run" (no okf bundle under the tracked paths, or
  * every affinity below OKF_MIN_AFFINITY). Unlike every other Okf variant
  * this profile does NOT degrade the run: the child probes the tracked
- * resources ITSELF (STEP 1), launches the `grep-all-rag` corpus researcher
+ * resources ITSELF, launches the `grep-all-rag` corpus researcher
  * EXACTLY ONCE via the extension's `subagent` tool on the first genuine hit
- * (STEP 2, grep template specified below) and relays the subagent's full
- * answer VERBATIM as the payload (STEP 3). No freshness header (nothing
- * matched), payload = variant.payloadMaxBytes 0 = UNCAPPED, and the shared
+ * and relays the subagent's full answer VERBATIM as the payload. No freshness
+ * header (nothing matched), payload = variant.payloadMaxBytes 0 = UNCAPPED, and the shared
  * void edge still applies (a final message of exactly UNRELATED injects
  * nothing — see isOkfUnrelated).
  */
@@ -698,7 +704,7 @@ export interface SubprocessOkfOptions {
  * proceeds — NO fallthrough to G or the legacy inline path, index.ts owns the
  * kill-switch). Pre-spawn decisions (discovery/affinity) are the pure helpers
  * above, so tests cover them without spawning anything. On a clean run the
- * payload budget is ENFORCED here (capOkfPayload, critic finding 3): content
+ * payload budget is ENFORCED here (capOkfPayload): content
  * flows verbatim from runVisibleSubagent → buildRagInjectionText otherwise.
  */
 export async function runSubprocessOkfOnly(opts: SubprocessOkfOptions): Promise<SmokeRunResult> {
@@ -741,6 +747,7 @@ export async function runSubprocessOkfOnly(opts: SubprocessOkfOptions): Promise<
   } else {
     const header = buildOkfFreshnessHeader(
       plan.secondary ? [plan.dominant, plan.secondary] : [plan.dominant],
+      opts.ctx,
     );
     taskBody = buildOkfTask(opts.prompt);
     if (variant.profile === "okf-wiki" || variant.profile === "okf-agent") {
@@ -782,6 +789,41 @@ export async function runSubprocessOkfOnly(opts: SubprocessOkfOptions): Promise<
     isVoidPayload: isOkfUnrelated,
     appendFrame: opts.appendFrame,
   });
+  // ── NON-BLOCKING okf-creation enrichment — RELAY arm ONLY (fire-and-forget) ──
+  // THIS is "the same process when only the grep-all-rag agent is used"
+  // (user, 2026-10-19): the `okf-agent` FALLBACK branch (`plan.kind !==
+  // "run"`) is the only Okf-family path whose payload is corpus research —
+  // the nested grep-all-rag researcher's answer relayed verbatim — i.e. the
+  // same class of genuinely-new findings the detached writer captures after a
+  // G run in index.ts. The WIKI funnel branches (matched-plan okf-agent /
+  // okf-wiki) never call it: their payload already lives in the bundles (and
+  // "okf-wiki" stays out of OKF_CREATE_PROFILES as a second line of defense).
+  // Contract mirrors the index.ts call exactly: SYNCHRONOUS, NEVER awaited
+  // (zero await in this block — runVisibleSubagent above is the run itself),
+  // NO ctx.ui, gated by config.ragOkfCreation before the call, one writer
+  // child max (okfCreation.ts module latch); the writer child inherits env
+  // PI_RAG_SUBAGENT=1 from spawnRagSubagent, so the before_agent_start hook is
+  // never registered inside it — the writer can NEVER re-enter this path.
+  // Failure degrades to ONE stderr line (ragEcho) — never a thrown error into
+  // the injection hook. Void edge (gate miss: empty payload / < 800 B / < 5
+  // cites / throttled) is silent (ragQuiet inside the gate).
+  if (variant.profile === "okf-agent" && plan.kind !== "run" && run.ok && run.content) {
+    const config = loadConfig();
+    if (config.ragOkfCreation !== false) {
+      try {
+        startDetachedOkfCreation({
+          prompt: opts.prompt,
+          payload: run.content,
+          trackedPaths: opts.trackedPaths,
+          profile: variant.profile,
+          ctx: opts.ctx,
+          ok: run.ok,
+        });
+      } catch (err) {
+        ragEcho(opts.ctx, `[rag] okf-creation dispatch failed (okf-agent relay): ${err instanceof Error ? err.message : String(err)}`, "error");
+      }
+    }
+  }
   if (run.content === null) return run;
   // Payload budget: under the variant's cap the content is returned
   // untouched; over it, truncate at a UTF-8-safe boundary, append the marker

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * run-rag-commands.mjs — headless pre-check of the pure /rag command reducers
- * (goal v3 PART 5, tasks 1 + 4 + 2). Fail-first style: every check is written
+ * run-rag-commands.mjs — headless pre-check of the pure /rag command reducers.
+ * Fail-first style: every check is written
  * against the REQUIRED behavior first, the file exits 0 only when all pass.
  *
  * Covers (unit-testable logic, no network / no gateway / no live config write):
@@ -32,7 +32,7 @@
  *      completion value = full `model ${provider}/${id}` argument, the help
  *      footer sentence, the two /rag status rows, plus an index.ts source
  *      check that those builders are the ones actually used.
- *   8. WAVE-4 CRITIC FIX ROUND (1 blocker + 2 minor + 3 nit): the bare
+ *   8. Bare-pick guards: the bare
  *      /rag model pick of entry 0 (the EFFECTIVE model) with NO stored
  *      assignment must NOT write config (pure shouldPinModelPick guard +
  *      source ordering BEFORE the write), the /rag effort select title must
@@ -41,7 +41,7 @@
  *      comment sample must be genuinely unknown, the save-failure notice
  *      must exist as ONE factored helper (NOT-persisted template ≤ 1), and
  *      the bare-pick no-match line must be the ONE shared builder.
- *   7. WAVE-4 bare-invocation popups (user revision): /rag model bare →
+ *   7. Bare-invocation popups: /rag model bare →
  *      ctx.ui.select with [current effective, clear-entry, sorted rest];
  *      /rag effort bare → ctx.ui.select with ONLY the CHILD model's supported
  *      levels (stored first IF supported); effortContext resolution
@@ -57,7 +57,7 @@ import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// HERMETIC (critic finding): pin the RAG store to a fresh temp dir BEFORE any
+// HERMETIC: pin the RAG store to a fresh temp dir BEFORE any
 // config read — expectations must come from defaultConfig(), never from the
 // LIVE ~/.pi/rag/config.json. Removed again right before exit.
 const PI_RAG_TEST_DIR = mkdtempSync(join(tmpdir(), "pi-rag-cmds-"));
@@ -68,8 +68,8 @@ const { RAG_PROFILES, DEFAULT_RAG_PROFILE, resolveProfileChoice, normalizeRagPro
 const { matchModelReference, resolveModelAssignment, resolveGrepModel, resolveGrepModelDetail, modelSourceText, GREP_MODEL,
   buildModelCompletionItems, buildGrepModelStatusRow, RAG_HELP_EFFORT_FOOTER, registryUnavailable } =
   await import("../../subprocessGrep.ts");
-// Namespace handle for the WAVE-4 exports: checked with typeof FIRST so a
-// pre-wave subprocessGrep.ts yields LISTED failures instead of an import crash.
+// Namespace handle for the bare-invocation exports: checked with typeof FIRST so a
+// missing helper yields LISTED failures instead of an import crash.
 const dsub = await import("../../subprocessGrep.ts");
 // NEW footer module — guarded import so a PRE-FEATURE tree yields LISTED
 // failures instead of an import crash (fail-first convention, same as dsub).
@@ -329,7 +329,7 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     def.ragModel === "" && def.ragProfile === "okf-agent",
     JSON.stringify({ ragModel: def.ragModel, ragProfile: def.ragProfile }));
 
-  // Critic finding: NEVER read the live ~/.pi/rag/config.json to derive this
+  // NEVER read the live ~/.pi/rag/config.json to derive this
   // check's own expectation (tautological + non-hermetic) — write a config
   // WITHOUT the keys into the temp PI_RAG_DIR and assert defaultConfig().
   const cfgFile = configFile(getRagDir());
@@ -344,7 +344,7 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
 // ── 5. wiring contracts — the factored pure builders index.ts composes ──────
 {
   // Completion `value` contract: FULL argument replacement — bare id would
-  // render as `/rag alan/qwen…` on the command line (critic's example).
+  // render as `/rag alan/qwen…` on the command line.
   const items = buildModelCompletionItems("alan/qw", REGISTRY);
   check("completion: model value = FULL argument `model provider/id` (never bare id)",
     Array.isArray(items) && items.length === 1 &&
@@ -405,16 +405,16 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     countReasoningCmd(indexSrc) === 0 && countReasoningCmd(prodSubSrc) === 0,
     `index.ts=${countReasoningCmd(indexSrc)} subprocessGrep.ts=${countReasoningCmd(prodSubSrc)}`);
 
-  // Critic finding 4 — COMPOSED `/rag status` subprocess tag: the status row
+  // COMPOSED `/rag status` subprocess tag: the status row
   // reads through the SAME shared effectiveFrom() helper the hook dispatches
-  // on, and the tag itself carries the two truthfulness markers (findings 1/4).
+  // on, and the tag itself carries the two truthfulness markers.
   const okfActive = buildSubprocessStatusTag(
     { ragProfile: "okf-wiki", ragSubprocess: "D", ragSubagentHookBlocking: true });
   check("status tag: okf-wiki wins + override note (stored D aliases to the G short code) when the hook WOULD run it",
     okfActive === "subprocess=Okf (ragSubprocess=G overridden by profile)", okfActive);
   const okfDormant = buildSubprocessStatusTag(
     { ragProfile: "okf-wiki", ragSubprocess: "D", ragSubagentHookBlocking: false });
-  check("status tag: blocking off → (hook inactive), Okf NEVER printed as active (finding 1)",
+  check("status tag: blocking off → (hook inactive), Okf NEVER printed as active",
     okfDormant ===
       "subprocess=Okf (ragSubprocess=G overridden by profile) (hook inactive)", okfDormant);
   const nullEdit = buildSubprocessStatusTag(
@@ -434,11 +434,10 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     indexSrc.includes("${subTag}"), "index.ts source");
 }
 
-// === 7. normalizeRagSubprocess back-compat (goal v3 PART 4 step 3) =========
-// The A/B/C/EF dispatch branches were REMOVED: a stored legacy value must be
-// resolved to "G" (one fallback note, never a removed branch), G/S pass
-// through (the old "D" code is a SILENT alias of G — pure rename),
-// null/absent defaults quietly, garbage/number-typed values never throw.
+// === 7. normalizeRagSubprocess back-compat (stored legacy values → G) ======
+// A stored legacy A/B/C/EF value must resolve to "G" (one fallback note),
+// G/S and the stored "d" alias pass through SILENTLY (no note), null/absent
+// defaults quietly, garbage/number-typed values never throw.
 {
   const legacy = [
     normalizeRagSubprocess("A"), normalizeRagSubprocess("a"),
@@ -450,7 +449,7 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     legacy.every((r) => r.sub === "G" && r.fellBack === true) &&
     legacyFrom.effective === "G" && legacyFrom.subFellBack === true,
     JSON.stringify({ legacy, hook: legacyFrom }));
-  check("norm: G/D pass through case-insensitively, no note (D = SILENT legacy alias of G — pure rename)",
+  check("norm: G/D pass through case-insensitively, no note (stored d = SILENT accepted alias of G)",
     normalizeRagSubprocess("G").sub === "G" && normalizeRagSubprocess("G").fellBack === false &&
     normalizeRagSubprocess("D").sub === "G" && normalizeRagSubprocess("D").fellBack === false &&
     normalizeRagSubprocess("d").fellBack === false &&
@@ -458,7 +457,7 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     normalizeRagSubprocess("s").sub === "S" &&
     normalizeRagSubprocess(" D ").fellBack === false,
     JSON.stringify([normalizeRagSubprocess("S"), normalizeRagSubprocess(" D ")]));
-  check("norm: null/absent/empty → G quietly (never a removed branch, no note)",
+  check("norm: null/absent/empty → G quietly (no note)",
     normalizeRagSubprocess(null).sub === "G" && normalizeRagSubprocess(null).fellBack === false &&
     normalizeRagSubprocess(undefined).fellBack === false &&
     normalizeRagSubprocess("").fellBack === false,
@@ -468,14 +467,14 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     normalizeRagSubprocess(5).sub === "G" && normalizeRagSubprocess(5).fellBack === true &&
     normalizeRagSubprocess(5).stored === "5",
     JSON.stringify([normalizeRagSubprocess("bogus"), normalizeRagSubprocess(5)]));
-  check("norm: default config carries ragSubprocess G (A removed; D renamed — PART 4 step 3)",
+  check("norm: default config carries ragSubprocess G (current default token)",
     defaultConfig().ragSubprocess === "G",
     JSON.stringify(defaultConfig().ragSubprocess));
 }
 
-// === 8. config schema shrink (goal v3 PART 4 step 5) ========================
+// === 8. config schema = the current G/S/Okf key surface ===================
 // The schema carries ONLY the G/S/Okf-surface keys. A stored config that still
-// carries REMOVED/unknown stale keys must load fine (BOM preserved) and yield
+// carries unknown stale keys must load fine (BOM preserved) and yield
 // EXACTLY the shrunken default key set (stale keys ignored, known overrides
 // applied); the dead keys must never re-enter defaultConfig().
 {
@@ -483,14 +482,14 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
   const stale = {
     ...defaultConfig(),
     ragTopK: 9,                 // known override that MUST survive the load
-    ragSwarmMaxN: 6,            // stale — removed in earlier waves
-    ragBVariant: "single",      // stale — removed in earlier waves
-    ragFPlannerQueries: 2,      // stale — removed with EF (step 1)
-    ragRelevanceRawMin: 0.47,   // stale — removed with the legacy path (step 2)
-    ragPrefetchTopChunks: 12,   // stale — removed with B/C (step 5)
-    ragArmFolderCap: 4,         // stale — removed with B/C (step 5)
-    ragDefNeighborBudget: 6144, // stale — removed with B (step 5)
-    ragSubagentHook: false,     // stale — removed in step 5 (zero live reads)
+    ragSwarmMaxN: 6,            // stale — outside the current schema
+    ragBVariant: "single",      // stale — outside the current schema
+    ragFPlannerQueries: 2,      // stale — outside the current schema
+    ragRelevanceRawMin: 0.47,   // stale — outside the current schema
+    ragPrefetchTopChunks: 12,   // stale — outside the current schema
+    ragArmFolderCap: 4,         // stale — outside the current schema
+    ragDefNeighborBudget: 6144, // stale — outside the current schema
+    ragSubagentHook: false,     // stale — outside the current schema (zero live reads)
   };
   writeFileSync(cfgPath, "\uFEFF" + JSON.stringify(stale, null, 2));
   const loaded = loadConfig();
@@ -517,10 +516,10 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
   rmSync(cfgPath, { force: true }); // leave the temp dir without a config file
 }
 
-// === 9. WAVE 4 — bare-invocation POPUPS (/rag model | /rag effort | /rag subagent)
-// Fail-first: written against the REQUIRED wave-4 behavior first — against the
-// pre-wave code the export check fails (builders absent), the footer check
-// fails ("NO /rag effort" denial), and the source-wiring checks fail (no
+// === 9. bare-invocation POPUPS (/rag model | /rag effort | /rag subagent) ===
+// Fail-first: written against the REQUIRED behavior first — code without the
+// builders fails the export check, the footer check starts failing (NO /rag
+// effort row), and the source-wiring checks fail (no
 // effort dispatch, no select on the model bare branch).
 {
   const need = ["buildModelSelectOptions", "parseModelPick", "buildEffortSelectOptions", "effortContext"];
@@ -619,9 +618,9 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
       JSON.stringify(orphan));
 
     // THE task-B correctness fix: reasoningContext must follow the CHILD model
-    // (the G child runs the ragModel override — pre-wave it read ctx.model only).
+    // (the G child runs the ragModel override).
     const rcChild = dsub.reasoningContext(fakeCtx, "mirror/qwen-3.8-27b");
-    check("w4 reasoningContext re-pointed: ragModel changes modelId + levels (pre-wave bug)",
+    check("w4 reasoningContext re-pointed: ragModel changes modelId + levels",
       rcChild.modelId === "mirror/qwen-3.8-27b" && rcChild.supported.length === 7 &&
       rcChild.supported.includes("xhigh"), JSON.stringify(rcChild));
     const rcSession = dsub.reasoningContext(fakeCtx, "");
@@ -678,8 +677,8 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     bareAt > -1 && guardAt > -1 && guardAt < selectAt && bareAt < selectAt && selectAt < argAt,
     `bare@${bareAt} guard@${guardAt} select@${selectAt} arg@${argAt}`);
   const freshAt = modelBlock.indexOf("const fresh = loadConfig();");
-  // WAVE-4 critic round: the try/catch bodies route through the ONE
-  // factored notifyNotPersisted helper (NIT 2) — the raw template must no
+  // Factored-out helper: the try/catch bodies route through the ONE
+  // notifyNotPersisted helper — the raw template must no
   // longer be spelled out inside the handler blocks.
   check("w4 wiring: /rag model re-reads config AFTER the select (lost-update rule) + NOT-persisted helper call",
     selectAt > -1 && freshAt > selectAt && modelBlock.includes("notifyNotPersisted("),
@@ -710,8 +709,9 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     src.includes("RAG_HELP_EFFORT_FOOTER"), "index.ts source");
 }
 
-// === 10. WAVE-4 CRITIC FIX ROUND — 1 BLOCKER + 2 MINOR + 3 NIT (fail-first) =
-// Written against the PRE-FIX code first: the pure helpers do not exist yet
+// === 10. BARE-PICK & SHARED-LINE GUARDS (fail-first) =======================
+// Written against a tree WITHOUT the helpers first: the pure helpers do not
+// exist yet
 // (typeof-guarded → undefined, so each behavior check FAILS instead of the
 // ESM import crashing), the index.ts source-ordering checks fail on their -1
 // indexes, and the unfolded save-failure template is counted at its 7 old
@@ -877,7 +877,7 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     ctxRows[1] === dsub.MODEL_SELECT_CLEAR_ENTRY &&
     !/\s\(\d+(?:\.\d+)?k\)/.test(ctxRows[1]), JSON.stringify(ctxRows[1]));
 
-  // — round-trips: parseModelPick must hand wave-4 validation the CLEAN ref. —
+  // — round-trips: parseModelPick must hand the pick validation the CLEAN ref. —
   const bareCtx = dsub.parseModelPick("alan/qwen-3.8-27b (128k)");
   check("ctx pick: 'provider/id (128k)' → clean ref",
     bareCtx.kind === "ref" && bareCtx.ref === "alan/qwen-3.8-27b", JSON.stringify(bareCtx));
@@ -1008,11 +1008,10 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
   check("footer wiring: index.ts imports RAG_STATUS_KEY + buildRagStatusText from ./ragFooter.ts",
     fSrc.includes('from "./ragFooter.ts"'), "index.ts source");
 
-  // ═══ FIX ROUND (critic findings 1–6) — fail-first pins written BEFORE the
-  // source changes they guard; each is RED against the pre-fix index.ts /
-  // ragFooter.ts. ═════════════════════════════════════════════════════════
+  // ═══ FOOTER GUARD PINS — fail-first pins written BEFORE the
+  // source they guard; each is RED against a tree without them. ═════════════════════════════════════════════════════════
 
-  // finding 1 — the DEFAULT profile (ragSubagentHookBlocking=false, non-Okf;
+  // the DEFAULT profile (ragSubagentHookBlocking=false, non-Okf;
   // the Okf profile takes its own dormant edge above) must reach a footer
   // write BEFORE the blocking gate, and must NOT abort the hook: control
   // continues to the stale-index detection (only staleness runs, gate skipped).
@@ -1029,7 +1028,7 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     between.length > 0 && !between.includes("return"),
     `branchLen=${between.length} hasReturn=${between.includes("return")} (read ../../index.ts)`);
 
-  // findings 2 + 3 — ragEnabled=false: the footer line ALWAYS; the stderr
+  // ragEnabled=false: the footer line ALWAYS; the stderr
   // `rag hook: injection disabled (ragEnabled=false)` write is PRINT-MODE ONLY
   // (stderr = non-TUI fallback). Both source-pinned so the disabled branch can
   // never be silently refactored away or its stderr write made unguarded.
@@ -1044,7 +1043,7 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
       disBlock.includes("rag hook: injection disabled (ragEnabled=false)"),
     `blockLen=${disBlock.length} printGated=${disBlock.includes('if (ctx.mode === "print")')} (read ../../index.ts)`);
 
-  // finding 4 — status-key collision: "rag" is RESERVED for injection
+  // status-key collision: "rag" is RESERVED for injection
   // outcomes; index/build/refresh progress (EVERY write AND its matching
   // clear, incl. the bg-refresh finally) lives under RAG_BUILD_STATUS_KEY =
   // "rag-build"; both keys render in the footer, so progress stays visible
@@ -1061,7 +1060,7 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
   check("fix4: index.ts imports RAG_BUILD_STATUS_KEY next to RAG_STATUS_KEY from ./ragFooter.ts",
     fSrc.includes("RAG_STATUS_KEY, RAG_BUILD_STATUS_KEY, buildRagStatusText"), "index.ts source");
 
-  // finding 6 — ONE guarded footer writer for the hook outcomes: exactly one
+  // ONE guarded footer writer for the hook outcomes: exactly one
   // direct setStatus(RAG_STATUS_KEY, …) call site in the whole file (the
   // helper body); every outcome call routes through setStatusSafe.
   const helperDecl = "const setStatusSafe = (text: string | undefined): void => { try { ctx.ui.setStatus(RAG_STATUS_KEY, text); } catch { /* footer must never break a turn */ } };";

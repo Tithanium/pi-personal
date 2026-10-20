@@ -15,6 +15,23 @@
  *      user can view the WHOLE process mid-run (─── Task ─── / messages /
  *      growing output); when that API is absent (headless stub) the raw \x0f
  *      byte toggles a local flag — never consumed, the harness keeps its key.
+ *
+ *      SCROLL (the cosmetic ctrl+arrow ask): the harness CANNOT nest a
+ *      ScrollView inside a widget — widgetContainerAbove is a plain
+ *      Container and pi's fullscreen layout only recurses into stack/scroll
+ *      layout nodes (layout.js), so a nested ScrollView never receives a
+ *      layout box (probe: getScrollViewBox → undefined, updateLayout never
+ *      runs). Copied instead is the harness's BOUNDED-WINDOW contract: the
+ *      dock allocates the widget a finite slot and clips whatever renders
+ *      longer (interactive-mode caps string-array widgets at
+ *      MAX_WIDGET_LINES the same way) — so the factory slices the full
+ *      render to a window and the terminal-input listener below redirects
+ *      the harness's own page-key ids (tui.altScreen.pageUp/pageDown,
+ *      user-bound to ctrl+up/ctrl+down in ~/.pi/agent/keybindings.json) to
+ *      move that window. At either edge / when everything fits, nothing
+ *      moves and the key falls through untouched, so the transcript still
+ *      scrolls exactly as before; a dim offset/max row advertises the
+ *      feature inside the panel itself.
  *   2. When it finishes, appendFrame (subagentFrame.ts) writes the classical
  *      result entry — collapsed/expanded through the same ported renderer.
  *   3. ESCAPE SEMANTICS (user-validated gate — DO NOT PERTURB THE LOGIC):
@@ -40,8 +57,9 @@
  * NEVER throws to the hook: every failure degrades to { ok: false } + note.
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Container, Text } from "@earendil-works/pi-tui";
+import { Container, getKeybindings, Text } from "@earendil-works/pi-tui";
 import type { SubagentFrameData } from "./subagentFrame.ts";
+import { ragEcho } from "./ragTerminal.ts";
 import {
   addAssistantUsage,
   newSingleResult,
@@ -253,12 +271,10 @@ export async function runVisibleSubagent(opts: VisibleSubagentOpts): Promise<Smo
     const line = `[pi-local-rag:live-render] ${where}: ${msg}`;
     if (line === lastRenderError) return; // one log line per distinct failure
     lastRenderError = line;
-    trace(line); // ALSO the log file — stderr is invisible in an interactive TUI
-    try {
-      process.stderr.write(`\r\x1b[2K${line}\n`);
-    } catch {
-      /* logging must never throw either */
-    }
+    trace(line); // ALWAYS the log file — the terminal channel is mode-gated below
+    // TUI → toast (same placement as every RAG/OKF notice); print → stderr.
+    // NEVER raw stderr while the TUI is live: it paints INTO THE PROMPT SPACE.
+    ragEcho(ctx, line, "error");
   };
   // ── self-trace aggregates (file only): ONE `setWidget` line per ~2 s and a
   // coalesced `render OK` line — never one line per call (160 ms ticker).
@@ -290,6 +306,18 @@ export async function runVisibleSubagent(opts: VisibleSubagentOpts): Promise<Smo
       trace(`render OK len=${widgetLen}`); // throttled (same 2 s coalescing)
     }
   };
+  // WINDOW state for the ctrl+arrow scroll (header note: SCROLL). lastLines
+  // = the full line list of the LAST widget render — the input listener reads
+  // it (freshness ≤ the 160 ms ticker) to clamp its steps; scrollOffset = the
+  // window top, applied by the factory on the very next render.
+  let lastLines: string[] = [];
+  let scrollOffset = 0;
+  /** Window height: bounded slot that leaves transcript/editor/footer rows.
+   *  Same spirit as interactive-mode's MAX_WIDGET_LINES widget cap. */
+  const windowRows = (): number => {
+    const rows = (typeof process !== "undefined" && process.stdout?.rows) || 24;
+    return Math.max(8, Math.min(40, rows - 14));
+  };
   const render = () => {
     try {
       const wall = ((Date.now() - t0) / 1000).toFixed(1);
@@ -300,7 +328,20 @@ export async function runVisibleSubagent(opts: VisibleSubagentOpts): Promise<Smo
             const text = live.lines(expandedNow(), theme).join("\n");
             widgetLen = text.length; // self-trace: last successful render length
             noteRenderOk(); // throttled `render OK len=...` (2 s coalescing)
-            return new Text(text, 0, 0);
+            lastLines = text.split("\n");
+            const rows = windowRows();
+            const maxOffset = Math.max(0, lastLines.length - rows);
+            if (maxOffset === 0) {
+              scrollOffset = 0; // everything fits — nothing to scroll
+              return new Text(text, 0, 0);
+            }
+            if (scrollOffset > maxOffset) scrollOffset = maxOffset;
+            // One window of the full render + a dim discoverability hint row.
+            const windowed = lastLines.slice(scrollOffset, scrollOffset + rows);
+            windowed.push(
+              theme.fg("muted", `  · ${scrollOffset}/${maxOffset} · ctrl+↑/↓ scrolls this panel`),
+            );
+            return new Text(windowed.join("\n"), 0, 0);
           } catch (err) {
             // Never let a live-lines failure freeze the widget: report it and
             // show an explicit error line in place of the live view.
@@ -375,6 +416,38 @@ export async function runVisibleSubagent(opts: VisibleSubagentOpts): Promise<Smo
   try {
     releaseEscape =
       ctx.ui.onTerminalInput((data) => {
+        // CTRL+ARROW scroll of the live panel (header note: SCROLL). The
+        // input-listener pass-through (tui.js:688-707) runs BEFORE the
+        // alt-screen viewport: the harness's own page keys
+        // (tui.altScreen.pageUp/pageDown — user-bound to ctrl+up/ctrl+down in
+        // ~/.pi/agent/keybindings.json) are redirected to the widget WINDOW
+        // and CONSUMED while they move it. At either edge — or when every line
+        // already fits — nothing moves and the key falls through untouched, so
+        // the transcript still scrolls exactly as before. Collapsed preview,
+        // headless stub (no manager) and every other key pass through too.
+        if (lastLines.length > 0) {
+          let dir = 0;
+          try {
+            const kb = getKeybindings();
+            if (kb.matches(data, "tui.altScreen.pageUp")) dir = -1;
+            else if (kb.matches(data, "tui.altScreen.pageDown")) dir = 1;
+          } catch {
+            /* headless stub without a keybindings manager → no redirect */
+          }
+          if (dir !== 0) {
+            const rows = windowRows();
+            const maxOffset = Math.max(0, lastLines.length - rows);
+            // Page math copied from TuiAltScreen.handleViewportInput:
+            // one page = height − PAGE_SCROLL_OVERLAP (1), at least 1 row —
+            // a 1-line overlap keeps the reader's context between pages.
+            const page = Math.max(1, rows - 1);
+            const next = Math.min(maxOffset, Math.max(0, scrollOffset + dir * page));
+            if (next !== scrollOffset) {
+              scrollOffset = next; // the 160 ms ticker paints it immediately
+              return { consume: true };
+            }
+          }
+        }
         if (data === "\u001b") {
           if (!escaped) {
             if (escapeTimer) {

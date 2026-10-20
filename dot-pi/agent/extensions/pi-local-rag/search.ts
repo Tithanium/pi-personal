@@ -4,8 +4,9 @@ import { float32ToBuffer } from "./db.ts";
 // `import type` (not value import): IndexMeta/Chunk are interfaces. A value
 // import breaks under plain `node x.mjs` type-stripping ("does not provide an
 // export named 'Chunk'" — the interfaces are erased from db.ts at runtime),
-// which the phase-2 3-way harness (tests/ab2/run-all.mjs) would hit when it
-// imports this module transitively. pi's esbuild loader erases both forms.
+// which any headless plain-`node` script (tests/ab2/, tests/smoke/) would hit
+// when it imports this module transitively. pi's esbuild loader erases both
+// forms.
 import type { IndexMeta, Chunk } from "./db.ts";
 
 export interface ScoredChunk {

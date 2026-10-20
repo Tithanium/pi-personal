@@ -1,12 +1,12 @@
 /**
- * subprocessShared.ts — shared deterministic (NO-LLM) helpers for the phase-2
- * B (one-shot) and C (fan-out + swarm) injection subprocesses.
+ * subprocessShared.ts — shared deterministic (NO-LLM) helpers for the
+ * subprocess arms and the headless plain-`node` harnesses (tests/ab2/).
  *
  * Everything here is deterministic and value-safe under plain `node x.mjs`
  * type-stripping: it imports only db.ts / embed.ts / search.ts / structural.ts
  * / spawnRagSubagent.ts (all value-safe) + node built-ins. It is imported both
- * by the extension hook (index.ts, esbuild loader) and by the headless 3-way
- * harness (tests/ab2/run-all.mjs, plain node) — the SAME code path either way.
+ * by the extension hook (index.ts, esbuild loader) and by the headless
+ * harnesses (tests/ab2/, tests/smoke/ — plain node): the SAME code path.
  */
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync, mkdirSync } from "node:fs";
 import { join, extname } from "node:path";
@@ -299,12 +299,12 @@ export function capSections(sections: string[], maxBytes: number): string[] {
   return keep;
 }
 
-/** sha256 of a string (chunk-hash dedup for the C merge). */
+/** sha256 of a string (chunk-hash dedup for the merge). */
 export function hashOf(s: string): string {
   return createHash("sha256").update(s).digest("hex");
 }
 
-// ─── FTS5 single-term grep (C step 1: one FTS5 search per term) ─────────────
+// ─── FTS5 single-term grep (one FTS5 search per term) ──────────────────────
 
 /**
  * One FTS5 keyword search for a single term ("each = one grep"). Returns the

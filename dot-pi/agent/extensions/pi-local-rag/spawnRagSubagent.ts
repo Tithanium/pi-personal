@@ -211,7 +211,7 @@ export function buildRagTask(userPrompt: string, tmpPath: string): string {
 }
 
 /**
- * Task body for the SMOKE subagent (goal "process in service", step 1): a
+ * Task body for the SMOKE subagent: a
  * single fast LLM round that proves the child spawns, answers, and finishes.
  * SHARED by the production hook path (subprocessSmoke.ts) and the headless
  * pre-check (tests/smoke/run-smoke-child.mjs) so both send the identical task.
@@ -272,11 +272,10 @@ export interface RagSubagentOptions {
   rawPath?: string;
   /**
    * Optional: OVERRIDES the positional prompt entirely (instead of
-   * buildRagTask(prompt, tmpPath)). Used by the phase-2 B/C subprocesses,
-   * whose child prompt embeds the deterministic pre-fetch candidate context /
-   * fan-out file contents inline (the child only sees rag_expand + write, so
-   * it cannot read a candidate file itself). When set, `prompt`/`tmpPath`
-   * are still recorded on the run object for diagnostics.
+   * buildRagTask(prompt, tmpPath)). Used by the subprocess arms (whose child
+   * prompts embed their whole body — deliverable terms, corpus/bundle paths or
+   * fixtures — inline) and by the harness callers; the positional `prompt`/
+   * `tmpPath` are still recorded on the run object for diagnostics.
    */
   taskBody?: string;
   /** Silence watchdog: kill the child if no stdout line arrives for this long (default 45 000). */
@@ -432,8 +431,8 @@ export async function spawnRagSubagent(opts: RagSubagentOptions): Promise<RagSub
     syspromptFile = writeAgentPromptTempFile(agent.systemPrompt.trim());
     args.push("--append-system-prompt", syspromptFile);
   }
-  // A custom taskBody (B/C subprocesses) replaces the standard buildRagTask so
-  // the candidate context / fan-out file contents can be embedded inline.
+  // A custom taskBody replaces the standard buildRagTask so the arm can
+  // embed its complete child prompt inline.
   args.push(opts.taskBody ?? buildRagTask(opts.prompt, opts.tmpPath));
 
   try {

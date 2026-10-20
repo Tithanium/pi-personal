@@ -1,6 +1,7 @@
 /**
- * structural.ts — deterministic structural expansion for rag_expand (R4) and
- * the phase-2 B/C subprocesses.
+ * structural.ts — deterministic structural expansion for rag_expand (R4),
+ * shared by the hook surface (index.ts) and the subprocess arms
+ * (subprocessShared.ts).
  *
  * When an anchor line falls inside a code function/class (or a short example
  * script) or inside a documentation section, the WHOLE enclosing block/section
@@ -8,8 +9,8 @@
  * function, signature or section, never a window cut mid-signature.
  *
  * Extracted from index.ts so BOTH the production hook (index.ts, loaded under
- * pi's esbuild loader) and the headless 3-way harness (tests/ab2/run-all.mjs,
- * plain `node` type-stripping) can import `structuralRegion` WITHOUT pulling in
+ * pi's esbuild loader) and the headless plain-`node` harnesses (tests/ab2/,
+ * tests/smoke/) can import `structuralRegion` WITHOUT pulling in
  * index.ts's import chain (which reaches search.ts/indexing.ts/build.ts — not
  * value-safe under plain node). This module imports only node built-ins.
  */

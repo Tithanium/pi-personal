@@ -6,10 +6,14 @@ import { spawnSync } from "node:child_process";
 import ignore from "ignore";
 import { BINARY_DOC_EXTS, DAT_MAX_BYTES, BINARY_DOC_MAX_BYTES, SKIP_DIRS } from "./constants.ts";
 import { loadConfig, resolveExtensions, type RagConfig } from "./config.ts";
+import { ragEcho, ragTuiActive, ragQuiet } from "./ragTerminal.ts";
 
 const yield_ = () => new Promise<void>(r => setTimeout(r, 0));
 
-function stderrProgress(msg: string) { process.stderr.write(`\r\x1b[2K${msg}`); }
+// TUI rule (ragTerminal): while the interactive TUI is live, NO raw stdout/
+// stderr — a progress row paints INTO THE PROMPT SPACE. In print/child modes
+// the newline-free overwrite row is kept exactly as before.
+function stderrProgress(msg: string) { if (ragTuiActive()) return; process.stderr.write(`\r\x1b[2K${msg}`); }
 
 export function sha256(data: string): string {
   return createHash("sha256").update(data).digest("hex").slice(0, 12);
@@ -248,6 +252,7 @@ async function withPdfjsSilenced<T>(fn: () => Promise<T>): Promise<T> {
   console.log = (...args: unknown[]) => {
     const first = args[0];
     if (typeof first === "string" && PDFJS_LOG_PREFIX.test(first)) return;
+    if (ragTuiActive()) return; // pdfjs-era chatter must never paint raw into the live TUI
     origLog(...args);
   };
   try {
@@ -290,7 +295,7 @@ async function ocrPdf(buf: Buffer, langs: string, label: string): Promise<string
     const pages = readdirSync(dir).filter(f => f.startsWith("p-") && f.endsWith(".png")).sort();
     const total = Math.min(pages.length, MAX_PAGES);
     if (pages.length > MAX_PAGES) {
-      process.stderr.write(`\r\x1b[2K[rag] OCR ${label}: ${pages.length} pages, capping at ${MAX_PAGES}\n`);
+      ragQuiet(undefined, `[rag] OCR ${label}: ${pages.length} pages, capping at ${MAX_PAGES}`);
     }
     const out: string[] = [];
     for (let i = 0; i < total; i++) {
@@ -303,7 +308,7 @@ async function ocrPdf(buf: Buffer, langs: string, label: string): Promise<string
       });
       out.push(r.status === 0 ? (r.stdout ?? "") : "");
     }
-    process.stderr.write(`\r\x1b[2K`);
+    if (!ragTuiActive()) process.stderr.write(`\r\x1b[2K`);
     return out.join("\n\n");
   } finally {
     try { rmSync(dir, { recursive: true, force: true }); } catch {}
@@ -335,9 +340,7 @@ export async function extractText(fp: string): Promise<{ text: string; hash: str
         if (ocr.trim().length > text.trim().length) text = ocr;
       } else if (!_ocrUnavailableLogged) {
         _ocrUnavailableLogged = true;
-        process.stderr.write(
-          `\r\x1b[2K[rag] OCR unavailable: install pdftoppm + tesseract (with jpn/eng traineddata) to index image PDFs\n`
-        );
+        ragEcho(undefined, `[rag] OCR unavailable: install pdftoppm + tesseract (with jpn/eng traineddata) to index image PDFs`, "warning");
       }
     }
     return { text, hash: sha256(buf.toString("binary")), size: buf.length };

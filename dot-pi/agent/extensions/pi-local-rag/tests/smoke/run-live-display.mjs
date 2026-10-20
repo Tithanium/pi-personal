@@ -63,7 +63,7 @@
  *   R3 expand    lines(true) vs lines(false) materially differ; expanded shows
  *                Task/Reasoning/Output/→ lines/full text, collapsed ≤3-line previews
  *   R4 pending   running → phase()="running" + self-describing header + escape/spinner
- *                row; finish("done") → phase()="done" + "✓ rag-d (user)", no marker
+ *                row; finish("done") → phase()="done" + "✓ rag-grep-expand (user)", no marker
  *   R5 escaping  EXISTING runVisibleSubagent path unchanged (pre-aborted signal →
  *                classic escaped frame) — already true today, must keep passing
  *   R6 ingest    canned {type:"tool_result_end", message} lands in single().messages
@@ -122,19 +122,19 @@ try {
 }
 
 if (flatten) {
-  const emptySingle = newSingleResult("rag-d", TASK, "user");
+  const emptySingle = newSingleResult("rag-grep-expand", TASK, "user");
   let collapsedText = "", expandedText = "", callText = "";
   try { collapsedText = flatten(renderResultFrame(emptySingle, { expanded: false }, THEME)); } catch (e) { collapsedText = `THREW ${e.message}`; }
   try { expandedText = flatten(renderResultFrame(emptySingle, { expanded: true }, THEME)); } catch (e) { expandedText = `THREW ${e.message}`; }
-  try { callText = flatten(renderCallFrame("rag-d", TASK, THEME)); } catch (e) { callText = `THREW ${e.message}`; }
+  try { callText = flatten(renderCallFrame("rag-grep-expand", TASK, THEME)); } catch (e) { callText = `THREW ${e.message}`; }
   check("port renders classical collapsed frame headless",
-    collapsedText.includes("✓ rag-d (user)") && collapsedText.includes("(no output)"),
+    collapsedText.includes("✓ rag-grep-expand (user)") && collapsedText.includes("(no output)"),
     JSON.stringify(collapsedText.replace(/\n/g, " | ")));
   check("port renders classical expanded frame headless",
     expandedText.includes("─── Task ───") && expandedText.includes(TASK) && expandedText.includes("─── Output ───"),
     JSON.stringify(expandedText.split("\n")[1] ?? ""));
   check("port renders classical call frame headless",
-    callText.includes("subagent rag-d [user]") && callText.includes(TASK), "");
+    callText.includes("subagent rag-grep-expand [user]") && callText.includes(TASK), "");
 }
 
 // ── 1. seam probe (the feature under test) ───────────────────────────────────
@@ -169,7 +169,7 @@ let obs = null;
 let obsErr = null;
 if (hasSeam) {
   try {
-    const live = smoke.createLiveDisplay({ label: "rag-d", task: TASK });
+    const live = smoke.createLiveDisplay({ label: "rag-grep-expand", task: TASK });
     const norm = (v) => (Array.isArray(v) ? v.map((x) => String(x)) : [String(v)]).join("\n");
     const snaps = [];
     const snap = () => snaps.push({ collapsed: norm(live.lines(false, THEME, WIDTH)), expanded: norm(live.lines(true, THEME, WIDTH)) });
@@ -183,7 +183,7 @@ if (hasSeam) {
     const doneCollapsed = norm(live.lines(false, THEME, WIDTH));
     // 2400-truncation probe: a 3000-char single-line thinking delta must reach
     // SOME live view un-truncated (Text.render wraps — chars survive wrapping).
-    const probe = smoke.createLiveDisplay({ label: "rag-d", task: TASK });
+    const probe = smoke.createLiveDisplay({ label: "rag-grep-expand", task: TASK });
     probe.onEvent(upd("thinking_delta", "z".repeat(3000)));
     const countZ = (s) => (s.match(/z/g) ?? []).length;
     const zCount = Math.max(countZ(norm(probe.lines(false, THEME, WIDTH))), countZ(norm(probe.lines(true, THEME, WIDTH))));
@@ -248,7 +248,7 @@ feature("R3 expanded vs collapsed materially differ (3-line preview kept)", (o) 
 feature("R4 running state pending: phase + self-describing header + escape/spinner row", (o) => {
   if (o.phaseMid !== "running") throw new Error(`phase()=${o.phaseMid} while child fed`);
   const s1 = o.snaps[0].collapsed;
-  if (!s1.includes("subagent rag-d [user]")) throw new Error("running view not self-describing (missing call header)");
+  if (!s1.includes("subagent rag-grep-expand [user]")) throw new Error("running view not self-describing (missing call header)");
   if (!s1.includes(PENDING_ROW)) throw new Error(`missing pending marker "${PENDING_ROW}"`);
   if (!SPINNER.some((g) => s1.includes(g))) throw new Error("no spinner glyph in running view");
   return "";
@@ -256,7 +256,7 @@ feature("R4 running state pending: phase + self-describing header + escape/spinn
 
 feature("R4 done state distinct after finish(): ✓ header, no pending row/spinner", (o) => {
   if (o.donePhase !== "done") throw new Error(`phase()=${o.donePhase} after finish("done")`);
-  if (!o.doneCollapsed.includes("✓ rag-d (user)")) throw new Error(`no ✓ header: ${JSON.stringify(o.doneCollapsed.slice(0, 80))}`);
+  if (!o.doneCollapsed.includes("✓ rag-grep-expand (user)")) throw new Error(`no ✓ header: ${JSON.stringify(o.doneCollapsed.slice(0, 80))}`);
   if (o.doneCollapsed.includes(PENDING_ROW)) throw new Error("escape row still present after done");
   if (SPINNER.some((g) => o.doneCollapsed.includes(g))) throw new Error("spinner glyph still present after done");
   return "";

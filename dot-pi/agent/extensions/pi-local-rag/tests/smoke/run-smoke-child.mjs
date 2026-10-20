@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * run-smoke-child.mjs — headless pre-check of the SMOKE subagent child
- * (goal "process in service", step 1). Validates the SAME spawn path the
+ * run-smoke-child.mjs — headless pre-check of the SMOKE subagent child.
+ * Validates the SAME spawn path the
  * production hook uses (subprocessSmoke.ts → spawnRagSubagent) WITHOUT the
  * harness UI, so failures surface before an interactive session:
  *
@@ -11,7 +11,7 @@
  *   4. abort wiring: a pre-aborted signal marks the run aborted, ok=false.
  *
  * Escape-in-the-harness (requirement 2) can only be validated INTERACTIVELY
- * in a real TUI session — see the checklist in the goal report.
+ * in a real TUI session.
  *
  * Usage:  node tests/smoke/run-smoke-child.mjs
  * Exit 0 = all checks passed.

@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 /**
  * run-okf-subprocess.mjs — headless pre-check of the Okf-family subprocess
- * (goal v3 PART 5, task 5 STEP 2: `Okf_only_rag` build; since the 2026-10-18
- * consolidation the LIVE profiles are `okf-wiki` + `okf-agent`).
+ * (the LIVE Okf-family profiles are `okf-wiki` + `okf-agent`).
  * Fail-first style: every check is written against the REQUIRED
  * behavior first; the file exits 0 only when all pass.
  *
@@ -29,18 +28,18 @@
  *      ~/.pi/rag/config.json is never read) + the shared effectiveFrom()
  *      reader (null-ragSubprocess parity between hook and status);
  *   6. contract surface — agents/okf-wiki-rag.md loads (frontmatter tools ==
- *      the runtime OKF_TOOLS — read,grep,find,ls, NO bash (finding 6) — no
+ *      the runtime OKF_TOOLS — read,grep,find,ls, NO bash — no
  *      write/edit/okf_*), prompt/task builders carry the funnel + UNRELATED +
  *      the NO SIZE LIMIT payload line (uncapped fair-comparison pass 2026-10-18)
- *      + the header + the ESCAPED fence (finding 8), and index.ts/
- *      config.ts source scans pin the REAL wiring (dispatch order — finding
- *      5a, effective-before-gate + logged dormant edge — finding 1, truthful
+ *      + the header + the ESCAPED fence, and index.ts/
+ *      config.ts source scans pin the REAL wiring (dispatch order,
+ *      effective-before-gate + logged dormant edge, truthful
  *      status tag, stale TODO/"unchanged for now" strings GONE);
- *   7. payload budget (finding 3) — capOkfPayload both sides (under =
+ *   7. payload budget — capOkfPayload both sides (under =
  *      untouched, over = truncated + marker + note + UTF-8-safe boundary);
- *   8. bundle index scan cap (finding 7) — oversized index.md never read on
+ *   8. bundle index scan cap — oversized index.md never read on
  *      the hook loop: score 0 + explanatory note, plan degrades to UNRELATED;
- *   9. REAL-bundle calibration (findings 2 + 5b) — existsSync-gated scoring of
+ *   9. REAL-bundle calibration — existsSync-gated scoring of
  *      the real fedoo/ANSYS okf/ pair with the 12 suite questions: known
  *      in-topic dominant ≥ 10, unrelated_cooking total < 10 (+ the full
  *      min-in-topic / max-unrelated printout); graceful SKIP line when the
@@ -151,7 +150,7 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
   check("discovery: deduplicates repeated tracked paths",
     discoverOkfBundles([DIR_A, DIR_A]).length === 1);
 
-  // Critic finding 10: Windows case/relative variants of ONE path must not
+  // Windows case/relative variants of ONE path must not
   // enter the ranking twice (raw-string dedupe kept both).
   const caseVariant = discoverOkfBundles([DIR_A, DIR_A.toUpperCase()]);
   check("discovery: dedupe on NORMALIZED path (case variant of the same dir)",
@@ -170,7 +169,7 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
       === JSON.stringify(["frobnicate", "widget"]),
     JSON.stringify(okfQueryTerms("How do I frobnicate the widget? widget")));
 
-  // Critic finding 2: NFKD + combining-mark strip — `élasticité` must fold to
+  // NFKD + combining-mark strip — `élasticité` must fold to
   // `elasticite`, never mangle to `lasticit` (the old /[^a-z0-9]+/ split).
   check("terms: diacritics folded — élasticité → elasticite (no mangled stub)",
     JSON.stringify(okfQueryTerms("élasticité de la géométrie nonlinéaire"))
@@ -303,7 +302,7 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
     effectiveSubprocess("okf-wiki", "A") === "Okf" &&
     effectiveSubprocess("okf-wiki", "EF") === "Okf" &&
     effectiveSubprocess("okf-wiki", "S") === "Okf");
-  check("dispatch: all-grep-full → ragSubprocess (G-family keeps the configured process — legacy D renamed G, same process)",
+  check("dispatch: all-grep-full → ragSubprocess (G-family keeps the configured process; stored d is an accepted alias of G)",
     effectiveSubprocess("all-grep-full", "D") === "G" &&
     effectiveSubprocess("all-grep-full", "G") === "G");
 
@@ -330,11 +329,11 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
     RAG_PROFILES.length === 4 &&
     DEFAULT_RAG_PROFILE === "okf-agent");
 
-  // Critic finding 4 — ONE shared reader: the hook dispatch and the /rag
+  // ONE shared reader: the hook dispatch and the /rag
   // status row both derive through effectiveFrom(config) (profile-normalize +
   // normalizeRagSubprocess back-compat + effectiveSubprocess), so a hand-edited
   // `"ragSubprocess": null` can never show status `null` vs hook "G" (the
-  // PART 4 step-3 normalized default).
+  // normalized default).
   check("shared reader: okf-wiki wins for BOTH hook and status (single source)",
     effectiveFrom({ ragProfile: "okf-wiki", ragSubprocess: "D" }).effective === "Okf" &&
     effectiveFrom({ ragProfile: "all-grep-full", ragSubprocess: "D" }).effective === "G");
@@ -440,7 +439,7 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
     check("agents/okf-wiki-rag.md loads (frontmatter + body) — okf-only-rag.md DELETED with its profile",
       tools.length > 0 && agent.filePath.endsWith(join("agents", "okf-wiki-rag.md")) &&
       agent.systemPrompt.length > 500, `tools=[${tools}] body=${agent.systemPrompt.length}B`);
-    check("agent tools = runtime OKF_TOOLS read,grep,find,ls — NO bash (finding 6; G unchanged)",
+    check("agent tools = runtime OKF_TOOLS read,grep,find,ls — NO bash (G keeps bash)",
       tools === "read,grep,find,ls" && OKF_TOOLS.join(",") === tools &&
       GREP_TOOLS.join(",") === "read,grep,find,ls,bash", tools);
     check("agent is read-only: no write/edit/okf_* / rag_* in the allowlist",
@@ -461,7 +460,7 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
     task.includes("<<<PROMPT") && task.includes("how do I frobnicate?") &&
     task.includes("UNRELATED"), JSON.stringify(task.slice(0, 80)));
 
-  // Critic finding 8 — HOSTILE fixture: inner fence-line lookalikes must be
+  // HOSTILE fixture: inner fence-line lookalikes must be
   // escaped (U+200B appended) so exactly ONE real opener/closer each survives.
   const hostile = ["line one", "PROMPT", "<<<PROMPT", ">>>", "line two"].join("\n");
   const hostileTask = buildOkfTask(hostile);
@@ -494,7 +493,7 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
     indexSrc.includes("const subTag = buildSubprocessStatusTag(config)") &&
     indexSrc.includes("${subTag}"), "index.ts source");
 
-  // Critic findings 1 + 5a — DISPATCH ORDER, not just strings.
+  // DISPATCH ORDER, not just strings.
   const gateAt = indexSrc.indexOf("if (config.ragSubagentHookBlocking === true");
   const dispatchAt = indexSrc.indexOf("const dispatch = effectiveFrom(config)");
   check("find.1: effective dispatch computed BEFORE the blocking gate",
@@ -512,7 +511,7 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
   check("find.1: Okf profile + blocking off → ONE footer setStatus (kind inactive) + return BEFORE the gate (never legacy)",
     dormantStatusAt !== -1 && dormantReturnAt !== -1 && dormantReturnAt < gateAt && legacyDormantGone,
     `status@${dormantStatusAt} return@${dormantReturnAt} gate@${gateAt} legacyGone=${legacyDormantGone}`);
-  // FIX ROUND finding 5 — the REASON must never be blankable: content pin on
+  // The reason must never be blankable: content pin on
   // the exact dormant reason string ("" or a dropped reason fails here).
   check("find.1: okf dormant REASON pinned verbatim — reason must not be blanked (profile-dynamic template, 2026-10-17)",
     indexSrc.includes('reason: `${dispatch.profile} profile inactive (ragSubagentHookBlocking=false)'),
@@ -535,7 +534,7 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
     configSrc.includes('" (hook inactive)"'), "config.ts source");
 }
 
-// ── 7. payload budget ENFORCED (finding 3) ─────────────────────────────────
+// ── 7. payload budget ENFORCED ──────────────────────────────────────────────
 {
   const under = "x".repeat(OKF_PAYLOAD_MAX_BYTES - 10);
   const rUnder = capOkfPayload(under);
@@ -583,7 +582,7 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
     "subprocessOkf.ts source");
 }
 
-// ── 8. bundle index scan CAP on the hook event loop (finding 7) ─────────────
+// ── 8. bundle index scan CAP on the hook event loop ────────────────────────
 {
   check("scan cap: OKF_INDEX_SCAN_CAP pinned at 16 KB", OKF_INDEX_SCAN_CAP === 16 * 1024,
     String(OKF_INDEX_SCAN_CAP));
@@ -603,7 +602,7 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
     JSON.stringify(bigPlan).slice(0, 220));
 }
 
-// ── 9. REAL-bundle calibration on the 12 suite questions (findings 2 + 5b) ──
+// ── 9. REAL-bundle calibration on the 12 suite questions ───────────────────
 {
   const suitePath = new URL("../ab2/questions.json", import.meta.url);
   const corporaRoots = [
@@ -731,7 +730,7 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
     !badPick.line.includes("grep5") &&
     !badPick.line.includes("okf-inline") && !badPick.line.includes("okf-only"),
     JSON.stringify(badPick));
-  // Stored legacy value proof (GOAL item 1): "all-grep" is stale like any
+  // Stored legacy value proof: "all-grep" is stale like any
   // removed name → normalizeRagProfile falls back to the DEFAULT.
   check("normalize: stored legacy all-grep → DEFAULT okf-agent + fellBack=true (same as any stale name)",
     normalizeRagProfile("all-grep").profile === DEFAULT_RAG_PROFILE &&

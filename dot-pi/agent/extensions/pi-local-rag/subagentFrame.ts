@@ -33,7 +33,7 @@ import { renderResultFrame, type SubagentSingleResult } from "./subagentRender.t
 export const SUBAGENT_FRAME_ENTRY = "rag-subagent-frame";
 
 export interface SubagentFrameData {
-  /** The agent name shown in the classical header, e.g. "rag-d". */
+  /** The agent name shown in the classical header, e.g. "rag-grep-expand". */
   label: string;
   /** The child's task (user prompt) — classical `─── Task ───` section. */
   task: string;

@@ -11,7 +11,7 @@
  *      pre-feature tree yields LISTED failures, never an import crash);
  *   2. constants — profile whitelist (all-grep-full + grep-vector ONLY, the
  *      okf-family excluded), 30 min min-interval, 24 h hash TTL, 240 000 ms
- *      child timeout (NOT the 900 000 ms hook value), 800 B / 5-cite floors,
+ *      child timeout (NOT the 30 min = 1 800 000 ms hook value), 800 B / 5-cite floors,
  *      the exact child toolset;
  *   3. shouldRunOkfCreation matrix — profile outside the set → false(why);
  *      ok=false / empty / <800 B / <5 cite lines → false; clean ledger + fat,
@@ -71,15 +71,15 @@ const need = [
 
 // ── 2. constants ─────────────────────────────────────────────────────────────
 if (okfc) {
-  check("profiles: whitelist = all-grep-full + grep-vector ONLY (okf-family arms excluded)",
-    JSON.stringify([...okfc.OKF_CREATE_PROFILES].sort()) === JSON.stringify(["all-grep-full", "grep-vector"]) &&
-    !okfc.OKF_CREATE_PROFILES.has("okf-wiki") && !okfc.OKF_CREATE_PROFILES.has("okf-agent"),
+  check("profiles: whitelist = all-grep-full + grep-vector + okf-agent RELAY arm (okf-wiki still excluded)",
+    JSON.stringify([...okfc.OKF_CREATE_PROFILES].sort()) === JSON.stringify(["all-grep-full", "grep-vector", "okf-agent"]) &&
+    !okfc.OKF_CREATE_PROFILES.has("okf-wiki") && okfc.OKF_CREATE_PROFILES.has("okf-agent"),
     JSON.stringify([...okfc.OKF_CREATE_PROFILES]));
   check("throttles: 30 min min-interval + 24 h hash TTL (ms exact)",
     okfc.OKF_CREATE_MIN_INTERVAL_MS === 30 * 60_000 && okfc.OKF_CREATE_HASH_TTL_MS === 24 * 3600_000,
     `${okfc.OKF_CREATE_MIN_INTERVAL_MS} / ${okfc.OKF_CREATE_HASH_TTL_MS}`);
-  check("timeout: child budget 240 000 ms (NOT the hook's 900 000 ms ragSubagentHookTimeoutMs)",
-    okfc.OKF_CREATE_TIMEOUT_MS === 240_000 && okfc.OKF_CREATE_TIMEOUT_MS !== 900_000,
+  check("timeout: child budget 240 000 ms — far below the 30 min (1 800 000 ms) hook cap",
+    okfc.OKF_CREATE_TIMEOUT_MS === 240_000 && okfc.OKF_CREATE_TIMEOUT_MS < 30 * 60_000,
     String(okfc.OKF_CREATE_TIMEOUT_MS));
   check("floors: >= 800 B payload + >= 5 file:line cite lines",
     okfc.OKF_CREATE_MIN_BYTES === 800 && okfc.OKF_CREATE_MIN_CITES === 5,
@@ -108,8 +108,8 @@ if (okfc) {
 
   resetLedger();
   check("gate: profile outside the whitelist → run:false + why names the whitelist",
-    run(goodPayload, "okf-agent").run === false && w(run(goodPayload, "okf-agent")).includes("whitelist"),
-    w(run(goodPayload, "okf-agent")));
+    run(goodPayload, "okf-wiki").run === false && w(run(goodPayload, "okf-wiki")).includes("whitelist"),
+    w(run(goodPayload, "okf-wiki")));
   check("gate: legacy/unknown profile name → run:false",
     run(goodPayload, "all-grep").run === false, w(run(goodPayload, "all-grep")));
   check("gate: run.ok=false → run:false ('not ok')",
@@ -124,6 +124,8 @@ if (okfc) {
     run(bigNoCites).run === false && w(run(bigNoCites)).includes("cite"), w(run(bigNoCites)));
   check("gate: good payload + CLEAN ledger → run:true",
     run(goodPayload).run === true, JSON.stringify(run(goodPayload)));
+  check("gate: okf-agent (the relay arm's profile) + CLEAN ledger → run:true (writer allowed after grep-all-rag)",
+    run(goodPayload, "okf-agent").run === true, JSON.stringify(run(goodPayload, "okf-agent")));
 
   // min-interval: one fresh row = the LAST ledger entry → immediate re-run blocked.
   writeLedger([{ ts: new Date().toISOString(), profile: "all-grep-full", hash: "deadbeef", wallMs: 123, ok: true, tokensIn: 1, tokensOut: 2, note: "start" }]);
@@ -253,6 +255,29 @@ if (okfc) {
     okfSrc.indexOf('note: "start"') < okfSrc.indexOf("await spawnRagSubagent") &&
     okfSrc.indexOf("await spawnRagSubagent") < okfSrc.indexOf("agentEnd: run.agentEnd"),
     "okfCreation.ts source");
+
+  // NEW (2026-10-19): the SAME detached writer on the subprocessOkf RELAY arm
+  // (the okf-agent fallback branch whose payload is grep-all-rag's answer).
+  const okfSubSrc = readFileSync(new URL("../../subprocessOkf.ts", import.meta.url), "utf-8");
+  {
+    const callAt2 = okfSubSrc.indexOf("startDetachedOkfCreation({");
+    const gateAt2 = okfSubSrc.indexOf("config.ragOkfCreation !== false");
+    const endAt2 = callAt2 === -1 ? -1 : okfSubSrc.indexOf("});", callAt2);
+    const block2 = callAt2 === -1 ? "" : okfSubSrc.slice(callAt2, endAt2 + 3);
+    check("wiring: subprocessOkf RELAY-arm call site EXISTS, branch-guarded, config-gated BEFORE it, wiki branches call NOTHING",
+      callAt2 > 0 && gateAt2 > -1 && gateAt2 < callAt2 &&
+      okfSubSrc.includes('variant.profile === "okf-agent" && plan.kind !== "run"') &&
+      okfSubSrc.indexOf("startDetachedOkfCreation({") > -1,
+      `gate@${gateAt2} call@${callAt2}`);
+    check("sync: NO await inside the subprocessOkf call block (fire-and-forget, same contract as the index.ts G arm)",
+      block2.length > 0 && !block2.includes("await"), block2.slice(0, 120));
+    check("args: relay call = prompt: opts.prompt + payload: run.content + trackedPaths: opts.trackedPaths + profile: variant.profile + ctx: opts.ctx + ok: run.ok",
+      block2.includes("prompt: opts.prompt") && block2.includes("payload: run.content") &&
+      block2.includes("trackedPaths: opts.trackedPaths") && block2.includes("profile: variant.profile") &&
+      block2.includes("ctx: opts.ctx") && block2.includes("ok: run.ok"), "subprocessOkf.ts source");
+    check("isolation: the subprocessOkf call block touches NO ctx.ui (never delays / paints from the writer)",
+      !block2.includes("ctx.ui"), block2.slice(0, 120));
+  }
 }
 
 rmSync(PI_RAG_TEST_DIR, { recursive: true, force: true });

@@ -1,12 +1,14 @@
 /**
  * okfCreation.ts — the NON-BLOCKING "okf-creation" writer.
  *
- * After a GREP-AND-EXPAND (G) run with a substantive payload, a DETACHED
- * child may enrich the OKF knowledge bundle(s) under the tracked paths with
- * GENUINELY-NEW findings (delta-only capture — the child mission is inlined
- * in buildOkfCreationTask below). The feature is toggled by
- * `/rag okf creation on|off` (config.ragOkfCreation, default true) and the
- * hook call site (index.ts G arm) is FIRE-AND-FORGET:
+ * After a corpus research run with a substantive payload — a GREP-AND-EXPAND
+ * (G) run, or an `okf-agent` RELAY run whose payload is the grep-all-rag
+ * researcher's answer relayed verbatim — a DETACHED child may enrich the OKF
+ * knowledge bundle(s) under the tracked paths with GENUINELY-NEW findings
+ * (delta-only capture — the child mission is inlined in buildOkfCreationTask
+ * below). The feature is toggled by `/rag okf creation on|off`
+ * (config.ragOkfCreation, default true) and BOTH call sites are
+ * FIRE-AND-FORGET — the index.ts G arm and the subprocessOkf.ts RELAY arm:
  *
  *   - startDetachedOkfCreation is SYNCHRONOUS — zero `await` anywhere on the
  *     before_agent_start hook's path; the hook never injects anything of ours,
@@ -33,20 +35,26 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getRagDir } from "./store.ts";
 import { loadConfig } from "./config.ts";
 import { resolveGrepModel } from "./subprocessGrep.ts";
+import { ragEcho, ragQuiet } from "./ragTerminal.ts";
 import { allocateRagTmpFile, spawnRagSubagent, type RagQueryAgent, type RagSubagentRun } from "./spawnRagSubagent.ts";
 
 // ─── throttle constants ──────────────────────────────────────────────────────
 
 /**
- * Profile WHITELIST: the writer runs only after a G-arm run of one of these
- * profiles (grep-vector + all the "all-grep-full" family per the user's
- * decision). The okf-family arms (okf-wiki / okf-agent — OKF_VARIANT_PROFILES)
- * are EXCLUDED by construction: they never reach the G arm, and their names
- * would fail this set test anyway.
+ * Profile WHITELIST — the profiles whose runs may launch the writer (2026-10-19
+ * extension, user request: "the same process when only the grep-all-rag agent
+ * is used"):
+ *   - "all-grep-full" / "grep-vector" — the index.ts G arm (researcher runs);
+ *   - "okf-agent" — ONLY the subprocessOkf.ts RELAY arm (plan.kind !== "run",
+ *     the fallback branch whose payload is the grep-all-rag researcher's answer
+ *     relayed verbatim). The `okf-agent` WIKI funnel branch and `okf-wiki` never
+ *     call startDetachedOkfCreation at all, and "okf-wiki" stays OUT of this
+ *     set as a second line of defense (their payload reads FROM the bundles).
  */
 export const OKF_CREATE_PROFILES: ReadonlySet<string> = new Set([
   "all-grep-full",
   "grep-vector",
+  "okf-agent",
 ]);
 
 /** Minimum spacing between two writer runs (30 minutes), measured from the
@@ -128,7 +136,7 @@ export function appendLedger(entry: {
   try {
     appendFileSync(joinRagDir(OKF_CREATE_LEDGER), `${JSON.stringify(row)}\n`, "utf-8");
   } catch (err) {
-    process.stderr.write(`[rag] okf-creation ledger append failed (${joinRagDir(OKF_CREATE_LEDGER)}): ${err instanceof Error ? err.message : String(err)}\n`);
+    ragEcho(undefined, `[rag] okf-creation ledger append failed (${joinRagDir(OKF_CREATE_LEDGER)}): ${err instanceof Error ? err.message : String(err)}`, "error");
   }
 }
 
@@ -195,9 +203,9 @@ export function shouldRunOkfCreation(
   payload: string,
 ): { run: true } | { run: false; why: string } {
   if (!OKF_CREATE_PROFILES.has(profile)) {
-    return { run: false, why: `profile "${profile}" not in the okf-creation whitelist (all-grep-full, grep-vector)` };
+    return { run: false, why: `profile "${profile}" not in the okf-creation whitelist (${[...OKF_CREATE_PROFILES].sort().join(", ")})` };
   }
-  if (!ok) return { run: false, why: "G run not ok" };
+  if (!ok) return { run: false, why: "research run not ok" };
   const text = payload ?? "";
   if (!text.trim()) return { run: false, why: "empty payload" };
   const bytes = Buffer.byteLength(text, "utf-8");
@@ -280,7 +288,7 @@ export function buildOkfCreationTask(opts: {
     "MISSION — OKF-CREATION: delta-only enrichment of the OKF bundle(s)",
     "",
     "You are the OKF-CREATION writer child of pi-local-rag (author tag `pi-local-rag okf-creation`).",
-    "A grep-and-expand (G) research run just finished; you capture ONLY genuinely-new findings from",
+    "A corpus research run just finished — the grep-and-expand G researcher, or the relayed grep-all-rag one — you capture ONLY genuinely-new findings from",
     "its search payload into the OKF knowledge bundle(s) below. Your FINAL MESSAGE is a short report",
     "(rule 8) handed to a ledger — it is NOT injected anywhere, never echo the payload.",
     "",
@@ -339,8 +347,10 @@ export function okfCreationInFlight(): boolean {
 }
 
 /**
- * startDetachedOkfCreation — SYNCHRONOUS entry called from the index.ts G arm
- * after runSubprocessGrep. Contract:
+ * startDetachedOkfCreation — SYNCHRONOUS entry with TWO call sites, identical
+ * contract: the index.ts G arm after runSubprocessGrep, and (since 2026-10-19)
+ * the subprocessOkf.ts `okf-agent` RELAY arm after runVisibleSubagent (the
+ * grep-all-rag fallback). Contract:
  *
  *   - consults shouldRunOkfCreation; on `{run:false}` returns immediately
  *     (one stderr line with `why` — no UI, no ledger row);
@@ -375,15 +385,18 @@ export function startDetachedOkfCreation(opts: {
   try {
     verdict = shouldRunOkfCreation(opts.profile, opts.ok ?? true, opts.payload);
   } catch (err) {
-    process.stderr.write(`[rag] okf-creation gate failed — skipping: ${err instanceof Error ? err.message : String(err)}\n`);
+    ragEcho(opts.ctx, `[rag] okf-creation gate failed — skipping: ${err instanceof Error ? err.message : String(err)}`, "error");
     return;
   }
   if (!verdict.run) {
-    process.stderr.write(`[rag] okf-creation skipped: ${verdict.why}\n`);
+    // TUI: SILENT (ragQuiet) — the ESC-abort line ("G run not ok") used to
+    // paint INTO THE PROMPT SPACE here; the footer already carries the hook
+    // outcome (ragFooter — "nothing injected … escaped").
+    ragQuiet(opts.ctx, `[rag] okf-creation skipped: ${verdict.why}`);
     return;
   }
   if (inFlight) {
-    process.stderr.write(`[rag] okf-creation skipped: previous writer child still in flight\n`);
+    ragQuiet(opts.ctx, `[rag] okf-creation skipped: previous writer child still in flight`);
     return;
   }
   inFlight = true;

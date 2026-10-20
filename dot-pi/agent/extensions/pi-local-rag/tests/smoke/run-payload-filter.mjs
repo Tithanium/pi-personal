@@ -2,7 +2,7 @@
 /**
  * run-payload-filter.mjs — regression gate: subagent REASONING must NEVER
  * reach the injected RAG payload; the payload is text-only and comes from the
- * child's FINAL assistant message (goal v3 PART 5, task 3).
+ * child's FINAL assistant message.
  *
  * Contract under test — `pickPayloadText` exported from spawnRagSubagent.ts
  * (G contract, index.ts subprocess comment: "its final message IS the

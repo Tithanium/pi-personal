@@ -4,6 +4,7 @@ import { openDb, float32ToBuffer } from "./db.ts";
 import { EMBEDDING_MODEL } from "./constants.ts";
 import { embedBatch } from "./embed.ts";
 import { chunkText, extractText, sha256, normalizePath } from "./chunking.ts";
+import { ragTuiActive } from "./ragTerminal.ts";
 import { IndexMeta } from "./db.ts";
 
 export interface ProgressCallbacks {
@@ -26,8 +27,10 @@ const yield_ = () => new Promise<void>(r => setTimeout(r, 0));
 
 let _suppressStderr = false;
 
+// TUI guard: in an interactive session NO raw progress row may paint into the
+// prompt space (ragTerminal); callback-driven callers are unaffected either way.
 function stderrProgress(msg: string) {
-  if (_suppressStderr) return;
+  if (_suppressStderr || ragTuiActive()) return;
   process.stderr.write(`\r\x1b[2K${msg}`);
 }
 
@@ -212,7 +215,7 @@ export async function indexFiles(
 
     tx();
 
-    if (!hadCallbacks) process.stderr.write(`\r\x1b[2K`);
+    if (!hadCallbacks && !ragTuiActive()) process.stderr.write(`\r\x1b[2K`);
     progress?.onSave?.();
     database.prepare("INSERT OR REPLACE INTO metadata(key, value) VALUES ('last_build', ?)").run(new Date().toISOString());
     database.prepare("INSERT OR REPLACE INTO metadata(key, value) VALUES ('embedding_model', ?)").run(EMBEDDING_MODEL);

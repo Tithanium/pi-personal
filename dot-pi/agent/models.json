@@ -97,6 +97,7 @@
         {
           "id": "mimo-v26-flash-mopd",
           "name": "mimo-v26-flash-mopd (256k)",
+          "reasoning": true,
           "contextWindow": 262144,
           "maxTokens": 32768
         }

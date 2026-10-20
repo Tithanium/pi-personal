@@ -16,7 +16,7 @@ export const RAG_STATUS_KEY = "rag";
  * injection OUTCOMES only — a `/rag index|rebuild|refresh` running under this
  * key can never wipe the turn's outcome from the footer. Both keys render in
  * the footer (statuses Map, joined), so progress stays visible next to
- * outcomes. (fix-round critic finding 4 — status-key collision.)
+ * outcomes. (Status-key collision: progress and outcome never wipe each other.)
  */
 export const RAG_BUILD_STATUS_KEY = "rag-build";
 

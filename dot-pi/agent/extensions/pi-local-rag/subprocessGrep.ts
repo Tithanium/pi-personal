@@ -1,10 +1,9 @@
 /**
- * subprocessGrep.ts — PRODUCTION process G = "grep & expand" (goal PART 4,
- * step 3: "serve G" — the process formerly codenamed "D").
+ * subprocessGrep.ts — the ALL-GREP agent: PRODUCTION process G = "grep & expand".
  *
- * G is the chosen served process: the thorough, corpus-grounded RESEARCHER
+ * G is the served process: the thorough, corpus-grounded RESEARCHER
  * that greps to locate, then reads to expand the evidence (the completeness
- * reference of the phase-2 race). Unlike the research
+ * reference for every all-grep run). Unlike the research
  * runner (tests/ab2/run-grep.mjs), the production child does NOT write a facts
  * JSON — its FINAL MESSAGE IS the injection payload: a Markdown context
  * (no size limit since the 2026-10-18 fair-comparison pass) with file:line citations, served through the same
@@ -32,10 +31,11 @@ import type { RagQueryAgent } from "./spawnRagSubagent.ts";
 import type { RagRowTheme } from "./config.ts";
 import type { SubagentFrameData } from "./subagentFrame.ts";
 import { runVisibleSubagent, type SmokeRunResult } from "./subprocessSmoke.ts";
+import { ragEcho } from "./ragTerminal.ts";
 
 /**
- * The phase-2 G reference model (run-grep.mjs MODEL). NO LONGER THE DEFAULT
- * choice — kept exported as the LAST-RESORT fallback in resolveGrepModel (and
+ * The G reference model (run-grep.mjs MODEL) — NOT the DEFAULT
+ * choice: kept exported as the LAST-RESORT fallback in resolveGrepModel (and
  * for explicit callers such as the R5 escape probe).
  */
 export const GREP_MODEL = "alan/mimo-v26-flash-mopd"; // 2026-10-18: mimo v26 replaces qwen-3.8-27b (user directive: "use mimo for the rest of the work")—
@@ -165,7 +165,7 @@ export function closeModelCandidates(
  * strings (`no model matches "…" — close candidates: …`) used to be spelled
  * out TWICE (this reducer + index.ts's bare-pick re-validation after
  * ctx.ui.select). Both sites now share this builder, so the pinned text
- * cannot drift between the arg path and the popup path (WAVE-4 critic NIT).
+ * cannot drift between the arg path and the popup path.
  * Same ≤ 5 candidates and the same "(registry empty)" healthy-empty marker.
  */
 export function noModelMatchLine(
@@ -255,8 +255,10 @@ export function resolveGrepModelDetail(opts: {
 /**
  * resolveGrepModel — the string form runSubprocessGrep consumes. Precedence:
  *   opts.model > ragModel (if valid) > ctx.model > GREP_MODEL.
- * Exactly ONE stderr line is logged when a stored ragModel is skipped
- * (runtime fallback requirement); everything else is silent.
+ * Exactly ONE line is logged when a stored ragModel is skipped
+ * (runtime fallback requirement), channel-gated by ragTerminal: stderr in
+ * print mode, a warning toast in the TUI (never raw mid-prompt); everything
+ * else is silent.
  */
 export function resolveGrepModel(opts: {
   model?: string;
@@ -265,7 +267,7 @@ export function resolveGrepModel(opts: {
 }): string {
   const detail = resolveGrepModelDetail(opts);
   if (detail.fallbackNote) {
-    process.stderr.write(`\r\x1b[2K[rag] ${detail.fallbackNote}\n`);
+    ragEcho(opts.ctx, `[rag] ${detail.fallbackNote}`, "warning");
   }
   return detail.model;
 }
@@ -304,9 +306,9 @@ export function buildGrepModelStatusRow(
  * interface editing `ragThinkingLevel` — bare = the picker of the CHILD
  * model's supported levels, `/rag effort <level>` = the arg form; both facts
  * are about EFFORT alone). Exported so run-rag-commands.mjs pins the exact
- * wording instead of the wiring going unasserted; the pre-wave denial of the
- * effort command's very existence must stay GONE from this constant, as must
- * the removed level-subcommand alias (the test asserts both absences).
+ * wording instead of the wiring going unasserted; this constant must keep
+ * the effort command present and the old level-subcommand alias absent (the
+ * test asserts both).
  */
 export const RAG_HELP_EFFORT_FOOTER =
   "/rag effort edits ragThinkingLevel = the grep & expand (G) child thinking level — bare = picker of the levels the CHILD model supports, /rag effort <level> sets it directly";
@@ -379,11 +381,11 @@ export function resolveModelAssignment(
     return { kind: "set", ref, line: `rag model: ${ref} saved (ragModel → applies from the next grep & expand run)` };
   }
   // The no-match line comes from the SHARED builder (index.ts pops it verbatim
-  // after a bare-picker pick) — one string, one place (WAVE-4 critic NIT).
+  // after a bare-picker pick) — one string, one place.
   return { kind: "error", line: noModelMatchLine(raw, available) };
 }
 
-// ── WAVE 4 (user revision): bare-invocation POPUP pickers ───────────────────
+// ── Bare-invocation POPUP pickers ────────────────────────────────────────────
 // pi's `/model` bare invocation opens the INTERNAL ModelSelectorComponent —
 // that TUI component is NOT on the extension API surface (the only dialogs an
 // extension gets are ctx.ui.select / confirm / input / notify, no preselect
@@ -477,7 +479,7 @@ export function parseModelPick(picked: string): ModelPick {
   // is stripped only AFTER they are handled — both markers are themselves
   // parenthesised ("…(Enter keeps it)" / "(clear ragModel)"), so marker
   // detection must own the parentheses before any suffix logic touches the
-  // label; the strip below runs on the marker-free remainder, handing wave-4
+  // label; the strip below runs on the marker-free remainder, handing the
   // validation (matchModelReference / shouldPinModelPick) the CLEAN ref.
   if (raw.endsWith(MODEL_SELECT_CLEAR_MARKER)) return { kind: "clear" };
   if (raw.endsWith(MODEL_SELECT_CURRENT_MARKER)) {
@@ -488,7 +490,7 @@ export function parseModelPick(picked: string): ModelPick {
 }
 
 /**
- * BLOCKER fix (WAVE-4 critic round) — should the bare `/rag model` pick of
+ * Should the bare `/rag model` pick of
  * entry 0 (the EFFECTIVE model, labelled with MODEL_SELECT_CURRENT_MARKER)
  * be PINNED = answered "unchanged" WITHOUT writing config?
  *
@@ -529,8 +531,8 @@ export function buildEffortSelectOptions(supported: readonly string[], stored: s
   return options;
 }
 
-/** The `/rag effort` select TITLE, truthfully parametrized (WAVE-4 critic
- *  MINOR 1): buildEffortSelectOptions hoists the stored level to entry 0 ONLY
+/** The `/rag effort` select TITLE, truthfully parametrized:
+ *  buildEffortSelectOptions hoists the stored level to entry 0 ONLY
  *  when it IS one of the supported levels — so "Enter keeps it" may only be
  *  claimed in that case. Otherwise the options keep the natural order (entry
  *  0 ≠ stored → Enter CHANGES the level) and the title says so instead of
@@ -550,7 +552,7 @@ export function buildEffortSelectTitle(
 }
 
 /**
- * WAVE 4 — the effort/reasoning context for THE MODEL THE NEXT G CHILD WILL
+ * The effort/reasoning context for THE MODEL THE NEXT G CHILD WILL
  * RUN. The known gap this fixes: reasoningContext used to evaluate
  * `getSupportedThinkingLevels` on `ctx.model` (the SESSION model), but the G
  * child runs the stored `ragModel` override when one is set (resolveGrepModel
@@ -606,7 +608,7 @@ export function effortContext(
 }
 
 /**
- * Reasoning context: NOW an alias for effortContext (WAVE 4 correctness fix)
+ * Reasoning context: an alias for effortContext
  * so `/rag effort` shows the levels of THE CHILD model too. Signature kept
  * (2nd argument optional, defaults to no ragModel assignment); the return
  * shape `{ modelId, supported }` is unchanged — `supported: []` still means
@@ -690,7 +692,7 @@ export const GREP_UNRELATED = /^UNRELATED[.!]*$/i;
 
 /**
  * The production G system prompt: the thorough researcher, but deliverable
- * = CONTEXT PAYLOAD (not a facts file). Adapted from the phase-2 reference
+ * = CONTEXT PAYLOAD (not a facts file). Adapted from the research reference
  * prompt (tests/ab2/run-grep.mjs freshSystemPrompt).
  */
 export function buildGrepSystemPrompt(trackedPaths: string[], variant?: string): string {
@@ -807,7 +809,10 @@ export async function runSubprocessGrep(opts: SubprocessGrepOptions): Promise<Sm
     // G is a deep dive: allow longer silent stretches than the 45 s default
     // (a heavy grep/read round against big reference files can pause output).
     stallMs: Math.min(120_000, Math.max(45_000, Math.floor(opts.timeoutMs / 4))),
-    label: "rag-d",
+    // Panel/frame agent name — must say what the child DOES (grep the corpus,
+    // then read/bash-expand the hit context). Sibling labels: rag-okf-wiki,
+    // rag-okf-agent, rag-smoke.
+    label: "rag-grep-expand",
     agent,
     // One-line call-header suffix: `model · thinking <level>` (renderCallFrame).
     meta: `${model} · thinking ${thinkingLevel}`,

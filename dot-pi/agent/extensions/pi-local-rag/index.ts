@@ -83,6 +83,7 @@ import {
   buildAndSwapIndex, withBuildLock, isBuildActive, buildKind, cleanupOrphanedSecondaries,
 } from "./build.ts";
 import { structuralRegion, STRUCTURAL_BLOCK_CAP } from "./structural.ts";
+import { noteRagTerminal, ragEcho, ragQuiet, ragTuiActive } from "./ragTerminal.ts";
 
 // Re-export the public surface so existing consumers of `pi-local-rag` keep
 // working (tests, downstream code that imports from the package root).
@@ -197,8 +198,9 @@ export default function (pi: ExtensionAPI) {
     //       continuation turns never fire it; "custom" runs are skipped.)
     pi.on("before_agent_start", async (event, ctx) => {
       completionCtx = ctx; // keep the completion ctx fresh (used by /rag model autocomplete)
+      noteRagTerminal(ctx); // route mode/notify for EVERY raw-write guard below (ragTerminal.ts)
       const config = loadConfig();
-      // fix-round finding 6 — ONE guarded footer writer for every hook outcome
+      // ONE guarded footer writer for every hook outcome
       // below: a footer UI failure must never break the turn.
       const setStatusSafe = (text: string | undefined): void => { try { ctx.ui.setStatus(RAG_STATUS_KEY, text); } catch { /* footer must never break a turn */ } };
       const prompt = event.messageType === "user" ? event.prompt : undefined;
@@ -209,43 +211,43 @@ export default function (pi: ExtensionAPI) {
       // AND the stale-index detection at the end of this hook.
       // ragEnabled defaults to true in config.ts. The footer status below
       // ALWAYS carries the state; the stderr line is PRINT-MODE ONLY (stderr =
-      // non-TUI fallback — fix-round finding 2).
+      // non-TUI fallback).
       if (!config.ragEnabled) {
-        setStatusSafe("RAG — auto-injection off"); // fix-round finding 3: disabled-branch footer line (source-pinned)
+        setStatusSafe("RAG — auto-injection off"); // disabled-branch footer line (source-pinned)
         if (ctx.mode === "print") process.stderr.write(`\r\x1b[2Krag hook: injection disabled (ragEnabled=false)\n`);
         return;
       }
 
-      // ── PROFILE → effective dispatch (goal v3 PART 5, task 5 STEP 2;
-      // critic finding 1: computed BEFORE the blocking gate; extended
-      // 2026-10-17 — the Okf family now holds okf-only + the appended
-      // okf-wiki / okf-inline / okf-agent options, see config.ts OKF_VARIANT_PROFILES) ──
+      // ── PROFILE → effective dispatch (computed BEFORE the blocking gate;
+      // the Okf family = okf-wiki / okf-agent — see config.ts
+      // OKF_VARIANT_PROFILES) ──
       // Precedence (documented): any profile in OKF_VARIANT_PROFILES WINS
       // over the ragSubprocess config and runs the Okf-family child
       // (subprocessOkf.ts — the profile selects the variant prompt/tools/cap)
-      // — strict OKF-only, NO fallthrough to G or any other resource. Every
-      // other profile (all-grep-full, grep-vector) keeps whatever
-      // ragSubprocess holds (default "G" — the grep & expand researcher,
-      // the process formerly codenamed "D");
+      // — strict bundle-only, NO fallthrough to the all-grep agent or any
+      // other resource. Every other profile (all-grep-full, grep-vector)
+      // dispatches to the all-grep agent under whatever ragSubprocess holds
+      // (default "G" — the grep & expand researcher; the stored token "d" is
+      // an accepted alias of "G");
       // effectiveFrom() is the SHARED reader the /rag status
       // row renders too (config.ts), so the widget never claims a different
       // subprocess than this hook would spawn.
       const dispatch = effectiveFrom(config);
       if (dispatch.fellBack) {
-        process.stderr.write(`\r\x1b[2K[rag] stored ragProfile "${config.ragProfile}" invalid — using "${dispatch.profile}"\n`);
+        ragEcho(ctx, `[rag] stored ragProfile "${config.ragProfile}" invalid — using "${dispatch.profile}"`, "warning");
       }
-      // Back-compat note (goal v3 PART 4 step 3): a stored legacy A/B/C/EF
+      // Back-compat note: a stored legacy A/B/C/EF
       // value is normalized to "G" by normalizeRagSubprocess (config.ts) —
-      // exactly ONE stderr note here (the old "D" code is a SILENT alias of
-      // "G" — no note, pure rename), the dispatch below never sees a
-      // removed branch.
+      // exactly ONE stderr note here (the stored token "d" is a SILENT
+      // accepted alias of "G" — no note), the dispatch below never sees a
+      // raw stored value.
       if (dispatch.subFellBack) {
-        process.stderr.write(`\r\x1b[2K[rag] stored ragSubprocess "${dispatch.subStored}" no longer supported — using "${dispatch.sub}" (removed in PART 4 step 3)\n`);
+        ragEcho(ctx, `[rag] stored ragSubprocess "${dispatch.subStored}" invalid — using "${dispatch.sub}"`, "warning");
       }
-      // The Okf family must never be SILENTLY false (critic finding 1): with
+      // The Okf family must never be SILENTLY false: with
       // the blocking gate off, the dispatch block below cannot run, so the void
-      // edge must be announced (the legacy inline path was removed in goal
-      // v3 PART 4 step 3 — NO other resource could answer either way).
+      // edge must be announced (NO other resource could answer either way while
+      // the gate is off).
       // Log one line and take the void edge: return with NOTHING injected.
       // Reason is profile-DYNAMIC (2026-10-17): for okf-only the rendered
       // string is byte-identical to the old literal, for okf-wiki/okf-inline/okf-agent
@@ -255,11 +257,10 @@ export default function (pi: ExtensionAPI) {
         return;
       }
 
-      // Critic fix-round finding 1: with the blocking gate off and a NON-Okf
+      // With the blocking gate off and a NON-Okf
       // profile (the Okf profile has already taken its no-injection edge
       // above), the DEFAULT config (ragSubagentHookBlocking=false, a non-Okf
-      // profile — all-grep was the default then, its row removed in the
-      // 2026-10-18 picker cleanup) reached NO footer write at all → stale/wrong footer and an
+      // profile) reached NO footer write at all → stale/wrong footer and an
       // invisible "does not inject". Announce the outcome under the reserved
       // "rag" key here. Control is NOT interrupted: it falls through to the
       // stale-index detection below (only staleness runs, the gate stays
@@ -272,8 +273,8 @@ export default function (pi: ExtensionAPI) {
       // The subprocess dispatch is OPT-IN: it only runs when
       // ragSubagentHookBlocking === true. By default (false) this block is
       // skipped, NOTHING is injected and only the stale-index detection at
-      // the end of this hook runs (the legacy inline auto-injection path was
-      // removed in goal v3 PART 4 step 3). When enabled, on timeout / failure
+      // the end of this hook runs (there is no inline auto-injection path).
+      // When enabled, on timeout / failure
       // / empty output it injects NOTHING and logs (hard cap:
       // ragSubagentHookTimeoutMs); the code inside remains reachable. (The
       // okf-only exclusion above this block owns ITS edge separately.)
@@ -283,13 +284,13 @@ export default function (pi: ExtensionAPI) {
         // the SAME injection contract: <rag-context> wrapper, display:
         // false, a run.ok success gate, empty → inject nothing, and a hard
         // overall timeout (ragSubagentHookTimeoutMs). Live dispatch surface:
-        // G (production — the grep & expand process), S (smoke), Okf (Okf
-        // profiles) — A/B/C/EF were removed in goal v3 PART 4 step 3 (legacy
-        // stored values normalize to G — normalizeRagSubprocess in config.ts;
-        // the old "D" code is a silent alias of G).
+        // G (production — the all-grep agent, the grep & expand process),
+        // S (smoke), Okf (the Okf family): stored legacy values normalize to
+        // G — normalizeRagSubprocess in config.ts (the stored token "d" is a
+        // silent accepted alias of G).
         // sub/effective both come from the shared effectiveFrom() read above
-        // (critic finding 4: one source with the /rag status row; the "G"
-        // default lives in normalizeRagSubprocess).
+        // (ONE source with the /rag status row; the "G" default lives in
+        // normalizeRagSubprocess).
         const effective = dispatch.effective;
         const sub = effective;
         // Footer label: PROCESS NAME for G ("grep & expand"), Okf/S as-is.
@@ -297,8 +298,8 @@ export default function (pi: ExtensionAPI) {
         try {
           // Definite-assignment assertion: profile resolution + the
           // normalizeRagSubprocess back-compat map restrict every reachable
-          // dispatch to Okf/G/S below, so `run` IS assigned on every
-          // surviving path (A/B/C/EF were removed in PART 4 step 3). Even a
+          // dispatch to Okf/G/S below (stored legacy codes normalize to G),
+          // so `run` IS assigned on every reachable path. Even a
           // hypothetical miss would throw inside this try → caught, logged as
           // FAILED, void edge — never a session crash.
           let run!: {
@@ -337,7 +338,7 @@ export default function (pi: ExtensionAPI) {
               note: r.note,
             };
           } else if (sub === "G") {
-            // PRODUCTION (goal PART 4 step 3): the grep & expand researcher —
+            // PRODUCTION all-grep arm: the grep & expand researcher —
             // G finds with grep, then reads to expand the context it found.
             // Visible classical-subagent panel + escape gate included (shared
             // runner in subprocessSmoke.ts); its final message IS the injection
@@ -371,14 +372,20 @@ export default function (pi: ExtensionAPI) {
               note: r.note,
             };
             // ── NON-BLOCKING okf-creation enrichment (fire-and-forget) ──
-            // AFTER the G run, BEFORE any injection/return logic: hand the
-            // payload to the detached writer child (okfCreation.ts) that
-            // delta-enriches the OKF bundle(s) with genuinely-new findings.
-            // NEVER awaited, NOTHING injected, NO ctx.ui work from it:
-            // startDetachedOkfCreation returns synchronously (its module-level
-            // latch keeps ONE child in flight, its own timeout = 240 000 ms)
-            // and the detached promise outlives this hook — the extension
-            // process keeps it alive after the hook returns. Recursion
+            // STORAGE INVARIANT — every all-grep run IS followed by the
+            // detached `okf-creation` writer child: AFTER the run returns,
+            // fire-and-forget (NEVER awaited, NOTHING injected, NO ctx.ui
+            // work from it), the child stores the newly identified knowledge
+            // (delta-only) into the okf/ bundles. Gated by `/rag okf creation
+            // on|off` (config.ragOkfCreation !== false, checked BEFORE the
+            // call), the payload gates (>= 800 B, >= 5 file:line cites), the
+            // 30-min interval and 24-h hash-ledger throttles and the
+            // single-child latch (okfCreation.ts module latch, its own timeout
+            // = 240 000 ms). TWO call sites: THIS index.ts G arm and the
+            // subprocessOkf.ts `okf-agent` RELAY arm (grep-all-rag answer).
+            // startDetachedOkfCreation returns synchronously; the detached
+            // promise outlives this hook — the extension process keeps it
+            // alive after the hook returns. Recursion
             // protection is inherited: the child spawns with env
             // PI_RAG_SUBAGENT=1 (spawnRagSubagent), so this hook is never
             // registered inside it and the writer can never re-enter this
@@ -395,11 +402,11 @@ export default function (pi: ExtensionAPI) {
                   ok: run.ok,
                 });
               } catch (err) {
-                process.stderr.write(`[rag] okf-creation dispatch failed: ${err instanceof Error ? err.message : String(err)}\n`);
+                ragEcho(ctx, `[rag] okf-creation dispatch failed: ${err instanceof Error ? err.message : String(err)}`, "error");
               }
             }
           } else if (sub === "S") {
-            // SMOKE (in-service step 1–2, the GATE): the classical-subagent
+            // SMOKE (the in-service validation gate): the classical-subagent
             // validation path — live subagent panel in the harness +
             // escape-cancels-subagent-only semantics (subprocessSmoke.ts).
             const r = await runSmokeSubagent({
@@ -448,14 +455,13 @@ export default function (pi: ExtensionAPI) {
         // (for okf-only that emptiness is the D3 contract: NO other resource
         // runs).
         if (sub === "S" || sub === "G" || effective === "Okf") return;
-        // Every remaining dispatch arm (G/S/Okf) is covered by this fence:
-        // nothing falls through — the legacy inline path was removed in
-        // PART 4 step 2 and process A in step 3; only the stale-index
-        // detection below remains after the closing brace.
+        // Every dispatch arm (G/S/Okf) is covered by this fence: nothing
+        // falls through — after the closing brace only the stale-index
+        // detection below remains.
       }
 
-      // ── Stale-index detection (the legacy inline auto-injection path was
-      // removed — goal v3 PART 4 step 2) ──
+      // ── Stale-index detection (the only hook work left when injection is
+      // off) ──
       // Staleness is only DETECTED here — the refresh itself runs detached
       // (startStaleRefresh) so this hook never blocks the agent turn: the
       // harness stays responsive while the background build runs, and the
@@ -498,8 +504,10 @@ export default function (pi: ExtensionAPI) {
   // against the old database meanwhile — the harness is never idle and the
   // index is never half-built.
   function startStaleRefresh(config: RagConfig, ctx: ExtensionContext): Promise<unknown> | null {
+    noteRagTerminal(ctx);
     if (isBuildActive()) {
-      process.stderr.write(`\r\x1b[2K[rag] index stale — a build is already running (${buildKind()}) — skipping this refresh\n`);
+      // TUI: silent — the running build already owns RAG_BUILD_STATUS_KEY (footer).
+      ragQuiet(ctx, `[rag] index stale — a build is already running (${buildKind()}) — skipping this refresh`);
       return null;
     }
     if (ctx.mode === "print" && !process.env.PI_RAG_BG_WAIT) {
@@ -509,7 +517,8 @@ export default function (pi: ExtensionAPI) {
       return null;
     }
 
-    process.stderr.write(`\r\x1b[2K[rag] index stale — background refresh started (secondary-DB build, swaps in when done)\n`);
+    // TUI: silent — the build progress lands in the footer (RAG_BUILD_STATUS_KEY).
+    ragQuiet(ctx, `[rag] index stale — background refresh started (secondary-DB build, swaps in when done)`);
     const ui = ctx.ui;
     const safeStatus = (key: string | undefined, text?: string) => {
       try { ui.setStatus(key, text); } catch { /* ctx may be stale after shutdown */ }
@@ -542,11 +551,11 @@ export default function (pi: ExtensionAPI) {
           },
         });
         const secs = ((Date.now() - t0) / 1000).toFixed(1);
-        process.stderr.write(`\r\x1b[2K[rag] background refresh done — ${result.indexed} re-indexed · ${result.chunks} chunks · index swapped in (${secs}s)\n`);
+        ragQuiet(ctx, `[rag] background refresh done — ${result.indexed} re-indexed · ${result.chunks} chunks · index swapped in (${secs}s)`);
         notify(`[rag] Background refresh done: ${result.indexed} file(s) re-indexed · ${result.chunks} chunks · index swapped in (${secs}s).`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        process.stderr.write(`\r\x1b[2K[rag] BACKGROUND REFRESH FAILED — store: ${getRagDir()} · previous index left untouched · error: ${msg}\n`);
+        ragQuiet(ctx, `[rag] BACKGROUND REFRESH FAILED — store: ${getRagDir()} · previous index left untouched · error: ${msg}`);
         notify(`[rag] Background refresh FAILED — previous index left untouched. Error: ${msg}`, "error");
       } finally {
         safeStatus(RAG_BUILD_STATUS_KEY, undefined);
@@ -592,7 +601,7 @@ export default function (pi: ExtensionAPI) {
         return buildModelCompletionItems(prefix.slice("model ".length), availableModelRefs(completionCtx));
       }
       if (prefix.startsWith("effort ")) {
-        // WAVE 4: value completions are DYNAMIC — the levels THE CHILD model
+        // Value completions are DYNAMIC — the levels THE CHILD model
         // supports (effortContext = the same ragModel > session > GREP_MODEL
         // resolution the two popup paths use), never a static list. Same
         // full-argument replacement contract as model/subagent above, which
@@ -622,7 +631,7 @@ export default function (pi: ExtensionAPI) {
       const parts = (args || "").trim().split(/\s+/);
       const cmd = parts[0] || "status";
 
-      // ONE composer for the save-failure notice (WAVE-4 critic NIT): every
+      // ONE composer for the save-failure notice: every
       // `/rag` try/catch around saveConfig routes through here, so the exact
       // output line (`/rag <sub>` + the NOT-persisted marker + err + config
       // path) exists ONCE in this file. `sub` is the /rag subcommand name —
@@ -736,7 +745,7 @@ export default function (pi: ExtensionAPI) {
       }
 
       // ── effort: grep & expand child thinking level via PICKER (`/rag effort [level]`) ──
-      // WAVE 4 (user revision — reinstates task 2): bare → ctx.ui.select listing
+      // Bare → ctx.ui.select listing
       // ONLY the levels supported by THE MODEL THE CHILD WILL RUN (effortContext:
       // ragModel > session > GREP_MODEL — NOT the session model when an override is
       // set), stored level FIRST so Enter keeps it (the dialog has no preselect),
@@ -761,7 +770,7 @@ export default function (pi: ExtensionAPI) {
             return;
           }
           const chosen = await ctx.ui.select(
-            // Truthful title (WAVE-4 critic MINOR 1): "— Enter keeps it" ONLY
+            // Truthful title: "— Enter keeps it" ONLY
             // when the stored level was hoisted to entry 0 (= it IS offered);
             // otherwise Enter would CHANGE the level and the title says so.
             buildEffortSelectTitle(effort.modelId, stored, effort.supported),
@@ -797,7 +806,7 @@ export default function (pi: ExtensionAPI) {
       }
 
       // ── model: grep & expand child model assignment (`/rag model [assignment]`) ──
-      // bare (WAVE 4) → a POPUP of the registry — "exactly like pi /model":
+      // bare → a POPUP of the registry — "exactly like pi /model":
       // SAME source (availableModelRefs = modelRuntime.getAvailable()),
       // rendered through ctx.ui.select because ModelSelectorComponent is an
       // internal TUI component extensions do not get (no preselect → entry 0
@@ -850,13 +859,13 @@ export default function (pi: ExtensionAPI) {
           const refsNow = availableModelRefs(ctx);
           const match = matchModelReference(picked.ref, refsNow); // never trust the label blindly
           if (!match) {
-            // The ONE shared no-match line (WAVE-4 critic NIT 2) — same string
+            // The ONE shared no-match line — same string
             // the with-arg reducer composes, so the texts cannot drift.
             ctx.ui.notify(noModelMatchLine(picked.ref, refsNow), "error");
             return;
           }
           const ref = `${match.provider}/${match.id}`;
-          // BLOCKER (WAVE-4 critic): bare pick of entry 0 = the EFFECTIVE model
+          // Guard: bare pick of entry 0 = the EFFECTIVE model
           // while NO assignment is stored (the fresh-config default) must be
           // answered "unchanged" and write NOTHING — the old
           // `was = … || "(none)"` compare could never match "(none)", so Enter
@@ -1411,8 +1420,7 @@ export default function (pi: ExtensionAPI) {
         ctx.ui.notify(`[rag] stored ragProfile "${config.ragProfile}" invalid — showing "${profile.profile}" (run /rag subagent to fix)`, "warning");
       }
       const dModel = resolveGrepModelDetail({ ctx, ragModel: config.ragModel });
-      // Truthful subprocess row (goal v3 PART 5, task 5 + critic findings 1
-      // and 4): ONE shared reader — buildSubprocessStatusTag → effectiveFrom
+      // Truthful subprocess row: ONE shared reader — buildSubprocessStatusTag → effectiveFrom
       // is the same composition the hook dispatches on, so a hand-edited
       // `"ragSubprocess": null` cannot show status `null` vs hook "G" (the
       // normalizeRagSubprocess default); the
@@ -1492,7 +1500,8 @@ export default function (pi: ExtensionAPI) {
       parameters: Type.Object({
         path: Type.String({ description: "File or directory path to index" }),
       }),
-      execute: async (_toolCallId, params) => {
+      execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
+        noteRagTerminal(ctx); // OCR/chunking stderr guards deep in the build need mode+notify
         if (!existsSync(params.path)) return { content: [{ type: "text" as const, text: `Path not found: ${params.path}` }], details: undefined };
         const config = loadConfig();
         const absPath = resolve(params.path);
@@ -1510,7 +1519,7 @@ export default function (pi: ExtensionAPI) {
         const result = await withBuildLock("index", () =>
           buildAndSwapIndex({ paths: files, copyExisting: true, progress: {} }),
         );
-        process.stderr.write(`\n`);
+        if (!ragTuiActive(ctx)) process.stderr.write(`\n`); // never open a raw line in the TUI prompt space
         return { content: [{ type: "text" as const, text: `Indexed ${result.indexed} files (${result.chunks} chunks, embeddings generated). ${result.skipped} unchanged. ${(result.durationMs / 1000).toFixed(1)}s — built in a secondary database and swapped in atomically.` }], details: undefined };
       },
     });
@@ -1522,10 +1531,8 @@ export default function (pi: ExtensionAPI) {
     // cannot be left to the model's self-pacing — it keeps searching past the
     // point where the mandatory write still fits. Two separate budgets (query
     // / expand) bound the rag_query/rag_expand tools this child window
-    // registers and force the final write once both are spent (created for
-    // the phase-1 rag-query agent — agents/rag-query.md was removed with
-    // process A in goal v3 PART 4 step 3; the budgets stay for any child
-    // that exposes these tools).
+    // registers and force the final write once both are spent (budgets for
+    // any child that exposes these tools).
     let queryCalls = 0;
     let expandCalls = 0;
     const MAX_QUERY_CALLS = 8;
