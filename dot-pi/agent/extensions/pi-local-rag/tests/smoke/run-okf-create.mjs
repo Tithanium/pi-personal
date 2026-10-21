@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * run-okf-create.mjs — headless unit for the NON-BLOCKING "okf-creation"
- * writer feature (okfCreation.ts + its index.ts G-arm wiring). Fail-first
+ * writer feature (okfCreation.ts + its index.ts all-grep-full wiring). Fail-first
  * style: every check is written against the REQUIRED behavior first; the file
  * exits 0 only when all pass. NO child spawn, NO network, NO live config —
  * the ledger is exercised hermetically in a temp PI_RAG_DIR.
@@ -9,12 +9,13 @@
  * Covers:
  *   1. module surface — every required export present (guarded import: a
  *      pre-feature tree yields LISTED failures, never an import crash);
- *   2. constants — profile whitelist (all-grep-full + grep-vector ONLY, the
- *      okf-family excluded), 30 min min-interval, 24 h hash TTL, 240 000 ms
+ *   2. constants — profile whitelist (all-grep-full + the okf-agent RELAY arm,
+ *      okf-wiki excluded), 30 min min-interval, 24 h hash TTL, 240 000 ms
  *      child timeout (NOT the 30 min = 1 800 000 ms hook value), 800 B / 5-cite floors,
  *      the exact child toolset;
  *   3. shouldRunOkfCreation matrix — profile outside the set → false(why);
- *      ok=false / empty / <800 B / <5 cite lines → false; clean ledger + fat,
+ *      ok=false / empty / <800 B / <5 cite OCCURRENCES → false (dense cite
+ *      lines count fully — the 2026-10-20 wording bug); clean ledger + fat,
  *      cited payload → run:true; LAST-ledger-entry min-interval → false on the
  *      second immediate call; hash within TTL → false, hash older than TTL →
  *      true; UNREADABLE ledger → true (best-effort throttle, never throws);
@@ -23,11 +24,13 @@
  *      mirror their frontmatter, state-hash re-read, log.md line, index.md
  *      link-line-only, exact NO-OP edge, `created|extended <n> … files`
  *      report), ZWSP fence-lookalike protection, staged-payload branch;
- *   5. detachment source pins — index.ts G-arm call: gating config check
+ *   5. detachment source pins — index.ts all-grep-full arm call: gating config check
  *      BEFORE the call, NO `await` inside the call, no ctx.ui, correct args;
  *      okfCreation.ts: `void (async …)().catch(…).finally` with the
  *      `note: String(e)` ledger catch, the inFlight latch (declare / refuse /
- *      release in finally) and the PI_RAG_SUBAGENT recursion comment.
+ *      release in finally) and the PI_RAG_SUBAGENT recursion comment;
+ *   6. audit visibility — a gate/latch refusal appends a `skip: true` ledger
+ *      row (note `skipped: …`) that is filtered out of every throttle read;
  *
  * Usage:  node tests/smoke/run-okf-create.mjs
  * Exit 0 = all checks passed.
@@ -71,8 +74,8 @@ const need = [
 
 // ── 2. constants ─────────────────────────────────────────────────────────────
 if (okfc) {
-  check("profiles: whitelist = all-grep-full + grep-vector + okf-agent RELAY arm (okf-wiki still excluded)",
-    JSON.stringify([...okfc.OKF_CREATE_PROFILES].sort()) === JSON.stringify(["all-grep-full", "grep-vector", "okf-agent"]) &&
+  check("profiles: whitelist = all-grep-full + okf-agent RELAY arm (okf-wiki excluded)",
+    JSON.stringify([...okfc.OKF_CREATE_PROFILES].sort()) === JSON.stringify(["all-grep-full", "okf-agent"]) &&
     !okfc.OKF_CREATE_PROFILES.has("okf-wiki") && okfc.OKF_CREATE_PROFILES.has("okf-agent"),
     JSON.stringify([...okfc.OKF_CREATE_PROFILES]));
   check("throttles: 30 min min-interval + 24 h hash TTL (ms exact)",
@@ -126,6 +129,19 @@ if (okfc) {
     run(goodPayload).run === true, JSON.stringify(run(goodPayload)));
   check("gate: okf-agent (the relay arm's profile) + CLEAN ledger → run:true (writer allowed after grep-all-rag)",
     run(goodPayload, "okf-agent").run === true, JSON.stringify(run(goodPayload, "okf-agent")));
+
+  // 2026-10-20 regression: a 49 KB payload packing 16 `file:line` cites into
+  // only 3 markdown lines failed the old cite-LINE floor (3 < 5) → no writer
+  // run for that session AND no trace anywhere. The floor counts cites (global
+  // match), so dense lines count fully; the 5-cite magnitude is unchanged.
+  const densePayload = `## Findings\nrefs: ${Array.from({ length: 6 }, (_, i) => `doc/man${i}.txt:${100 + i}`).join(" ")}\n` +
+    "genuinely new fact about the frobnicate pipeline. ".repeat(30);
+  const fourCites = `refs: ${Array.from({ length: 4 }, (_, i) => `doc/man.txt:${i + 1}`).join(" ")} — ` +
+    "lorem ipsum dolor sit amet ".repeat(40);
+  check("gate: 6 cites packed in ONE line (>=800 B) → run:true (cite floor counts OCCURRENCES, not lines)",
+    run(densePayload).run === true, w(run(densePayload)));
+  check("gate: only 4 cite occurrences (>=800 B) → run:false (5-cite magnitude unchanged)",
+    run(fourCites).run === false && w(run(fourCites)).includes("cite"), w(run(fourCites)));
 
   // min-interval: one fresh row = the LAST ledger entry → immediate re-run blocked.
   writeLedger([{ ts: new Date().toISOString(), profile: "all-grep-full", hash: "deadbeef", wallMs: 123, ok: true, tokensIn: 1, tokensOut: 2, note: "start" }]);
@@ -207,6 +223,23 @@ if (okfc) {
     check("sync: startDetachedOkfCreation returns synchronously, never throws, latch untouched (gate miss)",
       false, String(err));
   }
+
+  // AUDIT VISIBILITY (2026-10-20): the refusal above must leave a durable,
+  // non-throttling trace in the ledger — that is the fix for the silent miss.
+  try {
+    const audit = existsSync(LEDGER)
+      ? readFileSync(LEDGER, "utf-8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+      : [];
+    check("visibility: gate miss appends an AUDIT ledger row (skip:true, note 'skipped: …')",
+      audit.some((r) => r.skip === true && String(r.note).startsWith("skipped:")),
+      JSON.stringify(audit));
+    const afterSkip = okfc.shouldRunOkfCreation("all-grep-full", true, goodPayload);
+    check("throttle preserved: audit rows are filtered OUT — a recorded refusal NEVER blocks the next run",
+      afterSkip.run === true, JSON.stringify(afterSkip));
+  } catch (err) {
+    check("visibility: gate miss appends an AUDIT ledger row (skip:true, note 'skipped: …')",
+      false, String(err));
+  }
 }
 
 // ── 5. detachment source pins ────────────────────────────────────────────────
@@ -221,7 +254,7 @@ if (okfc) {
   const callEnd = callAt === -1 ? -1 : idxSrc.indexOf("});", callAt);
   const callBlock = callAt === -1 ? "" : idxSrc.slice(callAt, callEnd + 3);
   const injAt = idxSrc.indexOf("const injectionText = run.ok");
-  check("wiring: G-arm call site EXISTS, gated by config BEFORE it, BEFORE the injection/return logic",
+  check("wiring: all-grep-full arm call site EXISTS, gated by config BEFORE it, BEFORE the injection/return logic",
     callAt > 0 && gateAt > 0 && gateAt < callAt && injAt > callAt,
     `gate@${gateAt} call@${callAt} injection@${injAt}`);
   check("sync: NO `await` inside the index.ts call block (fire-and-forget on the hook path)",
@@ -233,7 +266,7 @@ if (okfc) {
     callBlock.includes("ok: run.ok"), "index.ts source");
   check("isolation: the call block touches NO ctx.ui (never delays / paints from the writer)",
     !callBlock.includes("ctx.ui"), callBlock.slice(0, 120));
-  check("comment: detachment + PI_RAG_SUBAGENT recursion protection stated in the G arm",
+  check("comment: detachment + PI_RAG_SUBAGENT recursion protection stated in the all-grep-full arm",
     idxSrc.includes("NON-BLOCKING okf-creation") &&
     idxSrc.indexOf("NON-BLOCKING okf-creation") > 0 &&
     idxSrc.indexOf("NON-BLOCKING okf-creation") < callAt &&
@@ -269,7 +302,7 @@ if (okfc) {
       okfSubSrc.includes('variant.profile === "okf-agent" && plan.kind !== "run"') &&
       okfSubSrc.indexOf("startDetachedOkfCreation({") > -1,
       `gate@${gateAt2} call@${callAt2}`);
-    check("sync: NO await inside the subprocessOkf call block (fire-and-forget, same contract as the index.ts G arm)",
+    check("sync: NO await inside the subprocessOkf call block (fire-and-forget, same contract as the index.ts all-grep-full arm)",
       block2.length > 0 && !block2.includes("await"), block2.slice(0, 120));
     check("args: relay call = prompt: opts.prompt + payload: run.content + trackedPaths: opts.trackedPaths + profile: variant.profile + ctx: opts.ctx + ok: run.ok",
       block2.includes("prompt: opts.prompt") && block2.includes("payload: run.content") &&

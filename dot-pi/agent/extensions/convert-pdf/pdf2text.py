@@ -6,10 +6,22 @@ Usage:
 
 Behaviour:
     * Recurses through <folder> and every subfolder.
-    * Each <name>.pdf -> <name>.txt (UTF-8), written next to the PDF by
-      default, or under --out mirroring the subfolder layout.
-    * Existing non-empty .txt files are SKIPPED unless --force.
-    * pymupdf is auto-installed (pip) at startup if missing.
+    * Each <name>.pdf -> <name>.txt (UTF-8) written next to the PDF by
+      default, or under --out mirroring the subfolder layout. The sidecar
+      CONTENT is Markdown (headings/tables/bold) from pymupdf4llm, while
+      the file name stays .txt — indexed unchanged by pi-local-rag, but
+      now carrying real section structure.
+    * AUTO-UPGRADE (skip rule): a sidecar is skipped only when CURRENT —
+      non-empty, carrying the line-1 PDF2TEXT_MARKER (pymupdf4llm markdown
+      build) AND not older than its PDF. Legacy plain-text sidecars (written
+      before the pymupdf4llm upgrade) and sidecars whose PDF changed are
+      re-converted WITHOUT --force, so a plain `/rag refresh` upgrades a whole
+      tree on its own; --force still re-does everything unconditionally.
+    * pymupdf AND pymupdf4llm are auto-installed (pip, PINNED via the
+      bundled requirements.txt) at startup if missing; if pymupdf4llm
+      still cannot be imported the run CONTINUES in plain-text mode with a
+      printed [warn] line — this script never converts fewer files than the
+      previous plain-text converter.
     * Ctrl+C (or console close) aborts gracefully: current file is not
       started again, a summary is printed, exit code = 130.
     * A failing PDF is reported and the run continues with the next file.
@@ -55,6 +67,77 @@ def ensure_pymupdf():
                  "        Close this script and run it again (fresh interpreter).")
 
 
+# PIN RULE (bundle contract, duplicated in requirements.txt + README.md):
+# NEVER resolve to 2.0 — PyPI's pymupdf4llm 2.0 (verified 2026-10-21) is a
+# 904-byte EMPTY stub wheel (dist-info only, no importable package), so a bare
+# `pip install pymupdf4llm` silently yields an unimportable install. 1.28.2 is
+# the last real release, versioned in lockstep with pymupdf itself.
+PYMUPDF4LLM_PIN = "pymupdf4llm==1.28.2"
+
+
+# Sidecar format marker — FIRST line of every sidecar this converter writes.
+# Presence = "this .txt was produced by the pymupdf4llm (markdown) build";
+# pre-upgrade sidecars lack it and are auto-re-converted without --force.
+# An HTML comment is legal Markdown and invisible in rendered output.
+PDF2TEXT_MARKER = "<!-- pdf2text v2: markdown sidecar via pymupdf4llm -->"
+
+
+def should_convert(pdf, out_path, force):
+    """Decide for ONE pdf: (convert?, reason).
+
+    Auto-upgrade contract: a sidecar is current only when it (a) exists
+    non-empty, (b) carries PDF2TEXT_MARKER on line 1, and (c) is not older
+    than the PDF it came from. Legacy plain-text sidecars (pre-pymupdf4llm)
+    and stale sidecars (PDF updated after conversion) are therefore re-made
+    WITHOUT --force — a plain `/rag refresh` upgrades the whole tree alone.
+    """
+    if force:
+        return True, "forced"
+    try:
+        if not out_path.exists() or out_path.stat().st_size == 0:
+            return True, "new sidecar"
+        with out_path.open("rb") as fh:
+            head = fh.read(200)
+        if PDF2TEXT_MARKER.encode("utf-8") not in head:
+            return True, "upgrading legacy sidecar"
+        if pdf.stat().st_mtime > out_path.stat().st_mtime:
+            return True, "pdf newer than sidecar"
+    except OSError as e:
+        return True, f"stat/read failed: {e}"
+    return False, "up to date"
+
+
+def ensure_pymupdf4llm():
+    """Import pymupdf4llm, auto-installing the pinned wheel via pip if missing.
+
+    NEVER exits and NEVER raises — the caller degrades to plain extraction so
+    a build converts NO LESS than before. Returns (module | None, warn_note);
+    when module is None, warn_note carries the full diagnostics (original
+    import error, pip exit code, exact manual-fix command) so a failure is
+    actionable from the log alone.
+    """
+    try:
+        import pymupdf4llm
+        return pymupdf4llm, None
+    except ImportError as first:
+        print(f"[setup] pymupdf4llm not found - auto-installing pinned wheel ({PYMUPDF4LLM_PIN}) ...")
+        req = Path(__file__).with_name("requirements.txt")
+        try:
+            subprocess.check_call(
+                [sys.executable, "-m", "pip", "install",
+                 "--disable-pip-version-check", PYMUPDF4LLM_PIN]
+            )
+        except subprocess.CalledProcessError as e:
+            return None, (f"auto-install FAILED (pip exit {e.returncode}); first import error: "
+                          f"{first!r}; manual fix: {sys.executable} -m pip install -r {req}")
+        try:
+            import pymupdf4llm
+            return pymupdf4llm, None
+        except ImportError as second:
+            return None, (f"installed but still not importable: {second!r}; manual fix: "
+                          f"{sys.executable} -m pip install {PYMUPDF4LLM_PIN} (requirements: {req})")
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Recursively convert every .pdf in a folder tree to .txt (pymupdf).",
@@ -75,7 +158,11 @@ def main():
         out_root.mkdir(parents=True, exist_ok=True)
 
     fitz = ensure_pymupdf()
-    print(f"pdf2text | pymupdf {fitz.__version__}")
+    mdmod, md_note = ensure_pymupdf4llm()
+    if md_note:
+        print(f"[warn] pymupdf4llm unusable - plain-text mode: {md_note}")
+    how = f"pymupdf4llm {mdmod.__version__} -> markdown" if mdmod else "plain text (fallback)"
+    print(f"pdf2text | pymupdf {fitz.__version__} | converter: {how}")
     print(f"root  : {root}")
     mode = "FORCE (overwrite existing .txt)" if args.force else "skip existing .txt"
     where = f"output: {out_root} (mirrors layout)" if out_root else "output: next to each PDF"
@@ -101,19 +188,31 @@ def main():
             # named *.pdf. Apply the .txt suffix in the --out branch too.
             out_path = (out_root / rel).with_suffix(".txt") if out_root else pdf.with_suffix(".txt")
 
-            if not args.force and out_path.exists() and out_path.stat().st_size > 0:
+            convert, reason = should_convert(pdf, out_path, args.force)
+            if not convert:
                 skipped += 1
-                print(f"[{i:>4}/{total}] SKIP (exists)   {rel}")
+                print(f"[{i:>4}/{total}] SKIP (current)   {rel}")
                 continue
 
             out_path.parent.mkdir(parents=True, exist_ok=True)
             print(f"[{i:>4}/{total}] converting      {rel} ...", end="", flush=True)
             t1 = time.time()
+            warn = ""
             try:
                 doc = fitz.open(pdf)
                 try:
                     pages = doc.page_count
-                    text = "\n".join(page.get_text() for page in doc)
+                    text = None
+                    if mdmod is not None:
+                        try:
+                            text = mdmod.to_markdown(str(pdf))
+                        except Exception as e2:
+                            # A per-file markdown failure must NEVER drop the PDF
+                            # (the "no silent PDF skips" contract): fall through
+                            # to plain extraction and flag it on the same line.
+                            warn = f"   [warn] pymupdf4llm failed ({type(e2).__name__}: {e2}) -> plain-text fallback"
+                    if text is None:
+                        text = "\n".join(page.get_text() for page in doc)
                 finally:
                     doc.close()
             except Exception as e:
@@ -121,12 +220,15 @@ def main():
                 print(f"\n          ERROR: {type(e).__name__}: {e}  -> skipping this file")
                 continue
 
-            out_path.write_text(text, encoding="utf-8", errors="replace")
+            out_path.write_text(PDF2TEXT_MARKER + "\n" + text,
+                                encoding="utf-8", errors="replace")
             nchars = len(text)
             kbytes = out_path.stat().st_size / 1024
-            warn = "   [warn] 0 chars extracted - probably a SCANNED pdf (needs OCR)" if nchars == 0 else ""
+            if nchars == 0:
+                warn += "   [warn] 0 chars extracted - probably a SCANNED pdf (needs OCR)"
+            note = "" if reason in ("new sidecar", "forced") else f"   [{reason}]"
             print(f" {pages} pages -> {nchars:,} chars "
-                  f"({kbytes:,.0f} KB) in {time.time() - t1:.1f} s{warn}")
+                  f"({kbytes:,.0f} KB) in {time.time() - t1:.1f} s{warn}{note}")
             ok += 1
     except KeyboardInterrupt:
         aborted = True

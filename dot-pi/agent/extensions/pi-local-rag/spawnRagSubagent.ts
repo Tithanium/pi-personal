@@ -120,15 +120,51 @@ export async function readRagTmpFileDetailed(path: string): Promise<{ content: s
 // ─── Injection builder (P6) ──────────────────────────────────────────────────
 
 /**
+ * `file:line` citation scanner — ONE file:line shape: a path token (no
+ * whitespace/quote/punctuation delimiters, so a match never crosses words),
+ * ending in a letter-led extension, immediately followed by `:<digits>`
+ * (a range `:1083-1086` counts from its head match). The letter-led
+ * extension blocks false hits like `v1.2:3`.
+ */
+const CITE_FILE_RE = /[^\s`'"()<>{}\[\]|;,…]+\.[A-Za-z][A-Za-z0-9]{0,7}:\d+/g;
+
+/** TRUE sources of an injected payload = DISTINCT cited files (the `file:line`
+ *  anchors the agent actually opened), NOT markdown headings — the old
+ *  heading count reported section counts (28/27 on two payloads of very
+ *  different breadth) and got misread as a file count. Cite-free payload →
+ *  fall back to the section count so the header still means something. Pure;
+ *  min 1 is applied by the caller. */
+export function countInjectionSources(content: string): number {
+  const files = new Set<string>();
+  const add = (raw: string): void => {
+    // strip the `:<line>` tail, then leading/trailing non-path characters
+    // (quote punctuation, the `…`/`â€¦` continuation prefix, trailing `.`, …)
+    const path = raw
+      .replace(/:\d+$/, "")
+      .replace(/^[^\w./\\]+/, "")
+      .replace(/[^\w./\\]+$/, "");
+    if (path) files.add(path.toLowerCase());
+  };
+  for (const hit of content.match(CITE_FILE_RE) ?? []) add(hit);
+  // Backtick path citations WITHOUT a line anchor (a real payload style:
+  // `path/to/file.txt` … ~L5940) — file:line alone would undercount them.
+  for (const hit of content.match(/`[^`\n]*\.[A-Za-z][A-Za-z0-9]{0,7}(?=\s|`|:|,|\)|,)/g) ?? []) add(hit);
+  if (files.size > 0) return files.size;
+  return (content.match(/^#{2,3}[ \t]/gm) ?? []).length;
+}
+
+/**
  * Build the text injected directly below the user message. Returns undefined
  * (inject NOTHING) when the content is empty/missing. Content is wrapped in a
  * `<rag-context>` marker block with a 1-line header (n sources, retrieval ms).
- * "Sources" = per-source `## `/`### ` headings written by the agent (min 1).
+ * "Sources" = DISTINCT cited files (countInjectionSources — the `file:line`
+ * anchors), falling back to `## `/`### ` section headings only when the
+ * payload carries no cite (min 1).
  */
 export function buildRagInjectionText(content: string | null, wallMs: number): string | undefined {
   const trimmed = (content ?? "").trim();
   if (!trimmed) return undefined;
-  const sources = Math.max(1, (trimmed.match(/^#{2,3}[ \t]/gm) ?? []).length);
+  const sources = Math.max(1, countInjectionSources(trimmed));
   return (
     `<rag-context>\n` +
     `[pi-local-rag] RAG subagent: ${sources} sources, ${wallMs} ms retrieval.\n` +
@@ -333,7 +369,7 @@ export interface RagSubagentRun {
  * Pick the injection payload from the child's assistant messages — PURE and
  * exported so tests/smoke/run-payload-filter.mjs can pin the contract.
  *
- * G contract (index.ts subprocess comment: "its final message IS the
+ * Payload contract (index.ts subprocess comment: "its final message IS the
  * injection payload", "UNRELATED" = the empty-payload edge): ONLY the LAST
  * message is consulted and ONLY its `type === "text"` parts are joined —
  * structural block-type filtering, no heuristic prose stripping. Earlier
@@ -362,9 +398,8 @@ export function pickPayloadText(messages: ReadonlyArray<{ content?: unknown }>):
  * tests/smoke/run-payload-filter.mjs pins the exact line the hook runs (not
  * pickPayloadText in isolation): EVERY assistant message_end OVERWRITES
  * `run.finalText`, even with "" — last-message-wins INCLUDING the
- * terminal-state empty. The pre-fix non-empty-wins `if (text)` rule let an
- * intermediate preamble survive a text-free final message = leak into
- * <rag-context>.
+ * terminal-state empty, so an intermediate preamble can never survive a
+ * text-free final message (leak into <rag-context>).
  *
  * Pure: mutates ONLY `run.finalText`; never throws.
  */
@@ -541,15 +576,15 @@ export async function spawnRagSubagent(opts: RagSubagentOptions): Promise<RagSub
         if (msg.model && !run.model) run.model = msg.model;
         if (msg.stopReason) run.stopReason = msg.stopReason;
         if (msg.errorMessage) run.errorMessage = msg.errorMessage;
-        // PAYLOAD GATE (reasoning must NEVER reach <rag-context>): the G
+        // PAYLOAD GATE (reasoning must NEVER reach <rag-context>): the
         // contract says the FINAL assistant message IS the payload, so every
-        // assistant message_end OVERWRITES — even with "" (the pre-fix
-        // `if (text)` last-NON-EMPTY rule let an intermediate text win over a
-        // thinking-only final message = leak). Structural type-"text"
-        // filtering only, see pickPayloadText; the live panel reads the same
-        // event via onEvent and is unaffected. The reducer is exported
-        // (applyAssistantMessageEnd) so run-payload-filter.mjs pins THIS
-        // exact production site, not just the picker in isolation.
+        // assistant message_end OVERWRITES — even with "" (last-message-wins,
+        // so an intermediate text can never win over a thinking-only final
+        // message). Structural type-"text" filtering only, see
+        // pickPayloadText; the live panel reads the same event via onEvent and
+        // is unaffected. The reducer is exported (applyAssistantMessageEnd) so
+        // run-payload-filter.mjs pins THIS exact production site, not just the
+        // picker in isolation.
         applyAssistantMessageEnd(run, msg);
       }
     };

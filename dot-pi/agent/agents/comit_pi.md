@@ -34,13 +34,16 @@ Test-Path "C:\Users\connessn\.pi\agent\settings.json"
 
 Expect: `True`, a version string (e.g. `1.2.0`), `True`.
 
-## Step 1 — backup + rebuild harness/ + rebuild dot-pi/agent/ + mask secrets
+## Step 1 — backup + rebuild harness/ + rebuild dot-pi/agent/ + refresh npm manifests & rag config + mask secrets
 
 Run this whole block as ONE command (it is idempotent; the backup branch guards the
 previous state). It does: backup branch → replace `harness/` with the live pi
 package → rebuild `dot-pi/agent/` from the live config (excluding sessions/npm/
-backups/.git) → mask the live ALAN key in the COPIED `models.json` and scrub the key
-prefix from the COPIED `VERIFIED_FACTS.md` (the live source files are never touched).
+backups/.git) → refresh the shipped npm manifests (package.json + package-lock.json
++ `.npmrc`, the `legacy-peer-deps=true` flag the lock was generated under) and
+`dot-pi/rag/config.json` → mask the live ALAN key in the COPIED `models.json` and
+scrub the key prefix from the COPIED `VERIFIED_FACTS.md` (the live source files are
+never touched).
 
 ```powershell
 $REPO      = "C:\Users\connessn\pi-personal"
@@ -95,6 +98,34 @@ if (Test-Path $mj) {
   } else { Write-Output "models.json already masked / no key" }
 }
 Write-Output "PI VERSION = $piVer"
+
+# (e) refresh the SHIPPED npm manifests from the live cache folder, and the RAG
+#     process config. The README restore reads both. The .npmrc MUST travel with
+#     the lock: package-lock.json was generated with legacy-peer-deps=true (peer
+#     deps like @earendil-works/pi-coding-agent are neither installed nor recorded
+#     in it), so without that 22-byte file `npm ci` on another machine aborts with
+#     ~100 "Missing ... from lock file" errors (EUSAGE, exit 1).
+$man    = "$REPO\dot-pi\npm-manifest"
+$ragCfg = "C:\Users\connessn\.pi\rag\config.json"
+New-Item -ItemType Directory -Force $man | Out-Null
+New-Item -ItemType Directory -Force "$REPO\dot-pi\rag" | Out-Null
+foreach ($f in "package.json","package-lock.json",".npmrc") {
+  $src = "$AGENT_SRC\npm\$f"
+  if (-not (Test-Path $src)) {
+    Write-Output "FATAL: required file not found: $src"
+    Write-Output "  live dir listing ($AGENT_SRC\npm):"
+    Get-ChildItem "$AGENT_SRC\npm" -Force | ForEach-Object { Write-Output "    $($_.Name)  $($_.Length) B" }
+    Write-Output "  expected .npmrc content (exact, one line): legacy-peer-deps=true"
+    throw "comit_pi STOPPED before commit: $src missing"
+  }
+  Copy-Item $src "$man\" -Force
+}
+if (-not (Test-Path $ragCfg)) {
+  Write-Output "FATAL: required file not found: $ragCfg (RAG process config)"
+  throw "comit_pi STOPPED before commit: $ragCfg missing"
+}
+Copy-Item $ragCfg "$REPO\dot-pi\rag\config.json" -Force
+Write-Output "npm manifests (package.json + package-lock.json + .npmrc) + rag config refreshed"
 ```
 
 ## Step 2 — stage
@@ -140,6 +171,30 @@ if ($g5) { Write-Output "G5 WARN: prefix present in staged -> $g5 (scrub then re
 # G6 (HARD) the two pi npm packages the config needs must still be registered
 $set = (git show :dot-pi/agent/settings.json 2>$null)
 if ($set -match 'pi-okf' -and $set -match 'pi-tps-live') { Write-Output "G6 PASS: settings.json packages intact" } else { Write-Output "G6 FAIL: settings.json packages missing" }
+
+# G7 (HARD) npm-manifest must ship all three files, incl. the legacy-peer-deps .npmrc
+#          (without it npm ci dies with ~100 "Missing ... from lock file" errors)
+$man = "dot-pi/npm-manifest"
+$nr  = if (Test-Path "$man\.npmrc") { Get-Content "$man\.npmrc" -Raw } else { "" }
+if ((Test-Path "$man\package.json") -and (Test-Path "$man\package-lock.json") -and $nr -match 'legacy-peer-deps\s*=\s*true') {
+  Write-Output "G7 PASS: npm-manifest complete (.npmrc = legacy-peer-deps=true)"
+} else {
+  $got = (Get-ChildItem $man -Force -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', '
+  Write-Output "G7 FAIL: $man must hold package.json + package-lock.json + .npmrc(legacy-peer-deps=true); found: $got"
+}
+
+# G8 (HARD) shipped npm manifests + rag config must be byte-identical to the LIVE files
+$bad = @()
+foreach ($pair in @(
+  @( "$AGENT_SRC\npm\package.json",        "$man\package.json" ),
+  @( "$AGENT_SRC\npm\package-lock.json",   "$man\package-lock.json" ),
+  @( "$AGENT_SRC\npm\.npmrc",              "$man\.npmrc" ),
+  @( "C:\Users\connessn\.pi\rag\config.json", "dot-pi/rag/config.json" ))) {
+  if (-not (Test-Path $pair[0])) { $bad += "live missing: $($pair[0])"; continue }
+  if (-not (Test-Path $pair[1])) { $bad += "shipped missing: $($pair[1])"; continue }
+  if ((Get-FileHash $pair[0]).Hash -ne (Get-FileHash $pair[1]).Hash) { $bad += "drift: $($pair[1]) != live" }
+}
+if ($bad) { Write-Output "G8 FAIL: $($bad -join '; ')" } else { Write-Output "G8 PASS: npm manifests + rag config byte-identical to the live machine" }
 ```
 
 ## Step 4 — commit + push (only if every HARD gate passed)
@@ -164,7 +219,7 @@ The remote `main` SHA must equal the local HEAD SHA. If it does not, STOP and re
 ## Report
 
 End with a short report: pi version, backup-branch name, number of staged files,
-each gate PASS/FAIL, the new commit SHA, and confirmation that `origin/main` matches
+each gate PASS/FAIL (G1-G8), the new commit SHA, and confirmation that `origin/main` matches
 local HEAD. Never print the live API key or its full value in the report.
 
 ## Rules
@@ -176,3 +231,8 @@ local HEAD. Never print the live API key or its full value in the report.
 - If a gate fails, fix the copy under `C:\Users\connessn\pi-personal` (never the
   live machine), re-run `git add -A && git add -f dot-pi/agent/models.json`, and
   re-run Step 3 before proceeding.
+- `dot-pi/npm-manifest/` and `dot-pi/rag/config.json` live OUTSIDE `dot-pi/agent/`
+  and are refreshed by step 1(e) — never hand-edit them. If step 1(e) reports the
+  LIVE `~/.pi/agent/npm/.npmrc` missing, create it there once with the exact line
+  `legacy-peer-deps=true` (plain npm config, no secret), then re-run from step 1:
+  the lock in that folder is only valid under that flag (G7/G8 enforce it).

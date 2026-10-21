@@ -50,7 +50,7 @@ console.log(`back : ${A_BACK}`);
   const rows = db.prepare("SELECT path FROM files ORDER BY path").all().map(r => r.path);
   const fts = db.prepare("SELECT COUNT(*) c FROM chunks_fts WHERE chunks_fts MATCH 'quantum'").get().c;
   db.close();
-  ok("T1 backslash re-index skips (0 re-indexed)", r2.indexed === 0 && r2.copied === r1.copied > 0 || r2.indexed === 0,
+  ok("T1 backslash re-index skips (0 re-indexed)", r2.indexed === 0 && r2.skipped === 2 && r2.copied === 0,
     `indexed=${r2.indexed} skipped=${r2.skipped} copied=${r2.copied}`);
   ok("T1 no duplicate rows", rows.length === 2, rows.join(" | "));
   ok("T1 rows are slash-normalized", rows.every(p => !p.includes("\\")), rows.join(" | "));

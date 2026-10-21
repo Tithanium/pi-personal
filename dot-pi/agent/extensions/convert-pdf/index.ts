@@ -5,10 +5,17 @@
  * (C:\Users\connessn\Observation_only; donor script:
  * C:\Users\connessn\.Observation_only\extensions\pdf2text.py, copied verbatim
  * next to this file). The heavy lifting stays in the proven Python script:
- *   - recurses the folder tree, every *.pdf -> sibling *.txt (UTF-8)
- *   - skips existing non-empty .txt unless --force
+ *   - recurses the folder tree, every *.pdf -> sibling *.txt (UTF-8) whose
+ *     CONTENT is Markdown (pymupdf4llm): headings/tables/bold survive, so
+ *     pi-local-rag section expansion works on converted PDFs
+ *   - skips only CURRENT sidecars (line-1 format marker + sidecar not older
+ *     than its PDF): legacy plain-text / stale sidecars auto-upgrade on any
+ *     plain run (e.g. during /rag refresh), --force re-does everything
  *   - --out DIR mirrors the subfolder layout under DIR instead
- *   - pymupdf auto-installed via pip at startup if missing
+ *   - pymupdf + pymupdf4llm auto-installed via pip at startup if missing —
+ *     PINNED pymupdf4llm==1.28.2 (PyPI 2.0 is an empty stub wheel; see the
+ *     bundled requirements.txt); on install failure pdf2text.py degrades to
+ *     plain extraction with a [warn] line instead of aborting
  *   - a failing PDF is reported and the run continues
  * This extension only wires it into pi as a slash command.
  *

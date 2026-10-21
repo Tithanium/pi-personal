@@ -1,0 +1,13 @@
+# convert-pdf bundled dependency (pdf2text.py).
+#
+# Install (either is enough — the script ALSO auto-installs the pin below at
+# startup if the module is missing):
+#   python -m pip install -r requirements.txt
+#
+# PIN RULE — do NOT relax to >= or drop the pin:
+#   PyPI's pymupdf4llm "2.0" (verified 2026-10-21) is a 904-byte EMPTY stub
+#   wheel (dist-info only, zero package files) — a bare `pip install
+#   pymupdf4llm` resolves to it and yields an unimportable install.
+#   1.28.2 is the last real release, versioned in lockstep with pymupdf
+#   (which it requires).
+pymupdf4llm==1.28.2

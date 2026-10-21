@@ -115,7 +115,7 @@ export function formatUsageStats(usage: UsageStats, model?: string): string {
  * reference does this at index.ts:946/978). The real pi `Theme.fg` reads
  * `this.fgAnsi`/`this.tokenAnsi`; a detached `theme.fg` throws
  * `Cannot read properties of undefined (reading 'tokenAnsi')` (theme.js:202)
- * and freezes the caller's render — the G-path widget defect fixed here.
+ * and freezes the caller's render.
  */
 export function formatToolCall(
   toolName: string,
@@ -250,7 +250,10 @@ export function addAssistantUsage(single: SubagentSingleResult, msg: MsgLike): v
     single.usage.contextTokens = (u.totalTokens as number) || single.usage.contextTokens;
   }
   if (!single.model && msg.model) single.model = msg.model;
-  if (msg.stopReason && !single.stopReason) single.stopReason = msg.stopReason;
+  // LAST non-empty stopReason wins: the frame must show how the run ENDED —
+  // never cleared by a message without a stopReason (mirrors
+  // spawnRagSubagent.run.stopReason, which last-wins the same way).
+  if (msg.stopReason) single.stopReason = msg.stopReason;
   if (msg.errorMessage) single.errorMessage = msg.errorMessage;
 }
 

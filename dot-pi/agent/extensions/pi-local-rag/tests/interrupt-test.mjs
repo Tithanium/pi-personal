@@ -1,8 +1,15 @@
-// interrupt-test.mjs — crash-recovery test:
+// interrupt-test.mjs — crash-safety test (in-place builds):
 // 1) seed a completed store at rag2 (2 small docs)
-// 2) start an incremental build of 12 large docs in a child process, KILL it mid-embed
-// 3) assert: live rag.db intact + queryable, exactly one orphaned secondary, cleanup removes it,
+// 2) start a big rebuild in a child process, KILL it mid-embed
+// 3) assert: the LIVE index is unchanged + queryable (the child's single write
+//    transaction never committed), NO build-aside files exist (in-place builds
+//    create none), cleanup finds nothing to remove,
 //    and a subsequent full build completes.
+// Honest scope: SIGTERM lands while the child awaits embed batches — i.e.
+// BEFORE the one synchronous DB transaction starts — so what is witnessed here
+// is "no partial data ever reaches the live index"; better-sqlite3 runs the
+// transaction synchronously (it cannot be interrupted mid-flight), and a
+// failure inside it would roll back to the same result: an unchanged index.
 import fs from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -70,18 +77,18 @@ ok("child killed mid-build", childOut.includes("BUILD-STARTED") && !childOut.inc
 // ── 3) verify crash aftermath ──
 const orphanFiles = countSecondary(RAG);
 const orphanBases = [...new Set(orphanFiles.map(f => f.replace(/-(wal|shm)$/i, "")))];
-ok("one orphaned secondary after crash", orphanBases.length === 1, orphanFiles.join(",") || "(none)");
+ok("no build-aside files after crash (in-place builds create none)", orphanBases.length === 0, orphanFiles.join(",") || "(none)");
 
 const db2 = dbmod.openDb(RAG);
 const filesNow = db2.prepare("SELECT COUNT(*) c FROM files").get().c;
 const chunksNow = db2.prepare("SELECT COUNT(*) c FROM chunks").get().c;
 const fts = db2.prepare("SELECT COUNT(*) c FROM chunks_fts WHERE chunks_fts MATCH 'quantum'").get().c;
 db2.close();
-ok("live DB intact + queryable after crash", filesNow === seedFiles && chunksNow === seedChunks && fts > 0,
+ok("live DB unchanged + queryable after crash", filesNow === seedFiles && chunksNow === seedChunks && fts > 0,
   `files=${filesNow} chunks=${chunksNow} fts-quantum=${fts}`);
 
 const removed = build.cleanupOrphanedSecondaries(RAG);
-ok("orphan cleanup removes crashed secondary", removed === orphanFiles.length && countSecondary(RAG).length === 0, `removed=${removed} (of ${orphanFiles.length} files)`);
+ok("cleanup finds nothing to remove (no orphans left behind)", removed === 0 && countSecondary(RAG).length === 0, `removed=${removed} (of ${orphanFiles.length} files)`);
 
 // ── 4) recovery build completes ──
 // create the big docs (same as child would) and build to completion

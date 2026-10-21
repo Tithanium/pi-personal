@@ -1,18 +1,40 @@
 /**
  * convert_jsonl_conv — convert a pi session .jsonl into readable .txt files
- * and open the result folder. STANDALONE: this is a line-for-line TypeScript
- * port of ~/.pi/jsonl_to_messages.py (151 lines, stdlib only) — no Python,
- * no external script, no child process. The Python tool stays for bare-shell
- * use; for pi THIS file is the source of truth.
+ * and open the result folder. STANDALONE TypeScript command — no Python, no
+ * external script, no child process. For pi THIS file is the source of truth.
  *
- * Equivalence with the Python original is enforced by a golden-file test
- * (both modes, all real session files, byte-for-byte incl. CRLF): Python's
- * text mode writes \n -> \r\n on Windows, so writeText() replicates that.
+ * CONTRACT (ground truth = the .jsonl file itself):
+ *   ONE OUTPUT FILE PER NON-EMPTY JSONL LINE — with NO filtering of record
+ *   types. Session header, model_change, thinking_level_change, message,
+ *   custom_message (hook-injected <rag-context> payloads) and custom session
+ *   entries (rag-subagent-frame, om.observations, om.reflections, …) are all
+ *   exported, in line order. Only empty lines and lines that are not valid
+ *   JSON objects (reported as WARN) produce no file.
+ *
+ * FILENAME PATTERN:  {index}_line{jsonl line}_{type}[_{qualifier}][_{id}].{ext}
+ *   index     001-based sequential output number (this is the sort key)
+ *   line      1-based physical line in the .jsonl  (exact provenance)
+ *   type      record.type                  e.g. message, custom, session
+ *   qualifier message   -> role             e.g. system, assistant, toolResult
+ *             custom*   -> customType       e.g. rag-subagent-frame, rag
+ *             otherwise -> omitted
+ *   id        record.id when present
+ *   Examples:
+ *     001_line1_session_01a15995-….txt
+ *     004_line4_custom_rag-subagent-frame_ddbfef76.txt
+ *     005_line5_message_system_2d510032.txt
+ *     007_line7_custom_message_rag_1f785a5b.txt
+ *
+ * CONFORMANCE: golden_test.cjs validates the contract against every real
+ * session .jsonl in both modes (one file per line, filename pattern, source
+ * record round-trip byte-equality in --json mode). The legacy
+ * ~/.pi/jsonl_to_messages.py script is NOT the reference anymore — it still
+ * drops session-metadata lines (CONTENT_TYPES filter).
  *
  * Usage:
  *   /convert_jsonl_conv <session.jsonl | unique fragment>          readable mode (default)
- *   /convert_jsonl_conv <session.jsonl | unique fragment> [--json] JSON mode (per-message
- *                                                                  .json + _index.txt,
+ *   /convert_jsonl_conv <session.jsonl | unique fragment> [--json] JSON mode (per-line
+ *                                                                  .txt/.json + _index.txt,
  *                                                                  Notepad++ JSON Viewer)
  *
  * The file is AUTOMATICALLY SEARCHED for:
@@ -112,29 +134,35 @@ export function resolveSession(
 }
 
 // ---------------------------------------------------------------------------
-// Converter — faithful port of jsonl_to_messages.py
+// Converter — ground truth = the .jsonl, one file per line, no type filter
 // ---------------------------------------------------------------------------
 
 export type ConvertMode = "readable" | "json";
 
 export interface ConvertOptions {
-  /** Checked before every message write; true -> stop, outcome.aborted = true. */
+  /** Checked before every record write; true -> stop, outcome.aborted = true. */
   isAborted?: () => boolean;
-  /** Called after each message with (done, total). */
+  /** Called after each record with (done, total). */
   onProgress?: (done: number, total: number) => void;
 }
 
 export interface ConvertOutcome {
-  count: number; // messages processed (== written unless aborted)
+  count: number; // records written (== one file per exported line, unless aborted)
   outDir: string;
-  summary: string; // exact python-equivalent summary line
+  summary: string; // exact summary line surfaced in the notify
   warnings: string[]; // per-line "invalid JSON skipped" notices
   aborted: boolean;
 }
 
-interface FoundMessage {
-  lineNo: number; // 1-based line number in the source file
+export interface FoundRecord {
+  lineNo: number; // 1-based physical line number in the source file
   record: Record<string, unknown>;
+}
+
+/** Result shape kept camelCase but renamed: this exports RECORDS, not messages. */
+export interface ExtractResult {
+  records: FoundRecord[];
+  warnings: string[];
 }
 
 /**
@@ -163,7 +191,7 @@ function pyStr(v: unknown): string {
 }
 
 /**
- * Python str() of a number. CENSUS (2026-10-17, all 133 real session files,
+ * Python str() of a number. CENSUS (2026-10-17, all real session files,
  * 297041 literals): every number is a plain non-negative integer < 2^53, so
  * String(v) is byte-identical to Python. Float/exponent fall-through kept as
  * insurance; it does NOT reproduce Python's sci-notation style thresholds.
@@ -288,7 +316,7 @@ export function reformatEmbedded(raw: string): string | null {
     const m = NUM_RE.exec(raw.slice(i));
     if (m) {
       i += m[0].length;
-      return m[0]; // verbatim — python repr must equal the raw token (verified by golden test)
+      return m[0]; // verbatim — number text preserved (100.0 stays 100.0)
     }
     throw EMBED_FAIL;
   };
@@ -314,8 +342,8 @@ export function reformatEmbedded(raw: string): string | null {
 }
 
 /**
- * fmt_value() — 1:1 port incl. the original's exact indentation quirk
- * (value rendered at level+1 AFTER "key: ", producing the double indent).
+ * fmt_value() — 1:1 rendering semantics incl. the original's exact indentation
+ * quirk (value rendered at level+1 AFTER "key: ", producing the double indent).
  */
 export function fmtValue(value: unknown, level = 0): string {
   const pad = "  ".repeat(level);
@@ -353,16 +381,22 @@ export function fmtValue(value: unknown, level = 0): string {
   return pad + String(value);
 }
 
-/** extract_messages() — split, strip (python whitespace set), parse, filter type=message. */
-export function extractMessages(src: string): { messages: FoundMessage[]; warnings: string[] } {
+/**
+ * extractRecords() — THE core contract: every non-empty line of the .jsonl is
+ * parsed and kept, whatever record.type it carries. NO type filtering. Only
+ * empty lines and lines that fail JSON parsing (or are not JSON objects) are
+ * skipped — those warnings are reported back to the caller.
+ */
+export function extractRecords(src: string): ExtractResult {
   const warnings: string[] = [];
-  const messages: FoundMessage[] = [];
-  // Python text mode: universal newlines -> translate \r\n and lone \r to \n,
-  // then iterate; BOM (if any) survives in the line, exactly as in python.
+  const records: FoundRecord[] = [];
+  // Python-style universal newlines: translate \r\n and lone \r to \n first,
+  // then iterate; a BOM (if any) survives in the line (JSON.parse tolerates it
+  // at position 0 in modern V8; strip defensively if not).
   const lines = readFileSync(src, "utf8").replace(/\r\n?/g, "\n").split("\n");
   lines.forEach((raw, idx) => {
     const line = pyStrip(raw);
-    if (line.length === 0) return;
+    if (line.length === 0) return; // blank line -> no file (not a record)
     const lineNo = idx + 1;
     let record: unknown;
     try {
@@ -373,11 +407,13 @@ export function extractMessages(src: string): { messages: FoundMessage[]; warnin
       );
       return;
     }
-    if (record === null || typeof record !== "object" || Array.isArray(record)) return;
-    const rec = record as Record<string, unknown>;
-    if (rec.type === "message") messages.push({ lineNo, record: rec });
+    if (record === null || typeof record !== "object" || Array.isArray(record)) {
+      warnings.push(`  WARN line ${lineNo}: not a JSON object — skipped`);
+      return;
+    }
+    records.push({ lineNo, record: record as Record<string, unknown> });
   });
-  return { messages, warnings };
+  return { records, warnings };
 }
 
 /** python: role = msg.get("role","?") if isinstance(msg, dict) else "?" */
@@ -389,13 +425,65 @@ function roleOf(msg: unknown): string {
   return "?";
 }
 
-/** record_readable() — head + dashes + full fmt dump, python rstrip semantics. */
-export function recordReadable(record: Record<string, unknown>): string {
-  const msg = record.message; // python: record.get("message", {})
-  const role = roleOf(msg);
-  const when = pyStr("timestamp" in record ? record.timestamp : ""); // python: get("timestamp", "")
-  const head = pyRstrip(`[${role}] ${when}`);
-  const dashes = "-".repeat([...head].length); // python len() = code points
+/** The record's type + its qualifier (role for messages, customType for
+ *  custom/custom_message, nothing else) — the two filename/label ingredients. */
+function typeAndQualifier(record: Record<string, unknown>): { type: string; qual: string } {
+  const type = typeof record.type === "string" && record.type ? record.type : "unknown";
+  if (type === "message") return { type, qual: roleOf(record.message) };
+  const ct = record.customType;
+  return { type, qual: typeof ct === "string" && ct ? ct : "" };
+}
+
+/** Human label used in file heads and _index.txt: "message:system",
+ *  "custom:rag-subagent-frame", "custom_message:rag", "session", … */
+export function recordLabel(record: Record<string, unknown>): string {
+  const { type, qual } = typeAndQualifier(record);
+  return qual ? `${type}:${qual}` : type;
+}
+
+/** Path-safe filename fragment — unicode alnum or "-_."  kept, else "-". */
+export function fnameRole(role: string): string {
+  return [...role].map((c) => (/[\p{L}\p{N}_\-.]/u.test(c) ? c : "-")).join("");
+}
+
+/**
+ * outputStem() — the filename WITHOUT extension, per the documented pattern:
+ *   {index padded}_line{jsonl line}_{type}[_{qualifier}][_{id}]
+ */
+export function outputStem(
+  idx: number,
+  lineNo: number,
+  record: Record<string, unknown>,
+  width = 3
+): string {
+  const { type, qual } = typeAndQualifier(record);
+  const parts = [zeroPad(idx, width), `line${lineNo}`, fnameRole(type)];
+  if (qual) parts.push(fnameRole(qual));
+  const rawId = record.id;
+  const id =
+    typeof rawId === "string" && rawId
+      ? rawId
+      : typeof rawId === "number"
+        ? String(rawId)
+        : "";
+  if (id) parts.push(fnameRole(id));
+  return parts.join("_");
+}
+
+/**
+ * record_readable() — head + dashes + full fmt dump, rstrip semantics,
+ * including the display:false annotation (content WAS sent to the model).
+ * Head: "[line {N}] [{label}] {timestamp}".
+ */
+export function recordReadable(record: Record<string, unknown>, lineNo: number): string {
+  const label = recordLabel(record);
+  const when = pyStr("timestamp" in record ? record.timestamp : "");
+  const hidden =
+    record.type === "custom_message" && record.display === false
+      ? " · hidden on screen (display:false — content WAS sent to the model)"
+      : "";
+  const head = pyRstrip(`[line ${lineNo}] [${label}]${hidden} ${when}`);
+  const dashes = "-".repeat([...head].length); // code points, like python len()
   const body = fmtValue(record, 0);
   return pyRstrip(`${head}\n${dashes}\n${body}`) + "\n";
 }
@@ -410,7 +498,7 @@ function zeroPad(i: number, width: number): string {
 }
 
 /**
- * convert() — port of convert_readable() / convert_json().
+ * convertSession() — one output file per exported line.
  * outDir defaults to the source path minus its extension (python `with_suffix("")`).
  */
 export function convertSession(
@@ -419,66 +507,62 @@ export function convertSession(
   outDirArg?: string,
   opts: ConvertOptions = {}
 ): ConvertOutcome {
-  const { messages, warnings } = extractMessages(src);
+  const { records, warnings } = extractRecords(src);
   const name = path.basename(src);
   const outDir =
     outDirArg ?? path.join(path.dirname(src), path.basename(src, path.extname(src)));
 
-  if (messages.length === 0) {
+  if (records.length === 0) {
     return {
       count: 0,
       outDir,
-      summary: `  no 'message' entries found in ${name}`,
+      summary: `  no records found in ${name}`,
       warnings,
       aborted: false,
     };
   }
   mkdirSync(outDir, { recursive: true });
-  const total = messages.length;
+  const total = records.length;
   const width = Math.max(String(total).length, 3); // zero-pad 001
 
+  const aborted = () => opts.isAborted?.() === true;
   let done = 0;
-  const aborted = () => {
-    if (opts.isAborted?.()) return true;
-    return false;
-  };
 
   if (mode === "json") {
     const index: string[] = [];
-    for (const { lineNo, record } of messages) {
+    for (const { lineNo, record } of records) {
       if (aborted()) break;
       done++;
-      const role = roleOf(record.message);
-      const msgId = pyStr("id" in record ? record.id : "?");
-      const file = path.join(outDir, `${zeroPad(done, width)}_${role}_${msgId}.json`);
-      // python json.dump(record, ensure_ascii=False, indent=2) — no trailing newline
-      writeText(file, JSON.stringify(record, null, 2));
-      index.push(`${zeroPad(done, width)}\t${msgId}\t${role}\t(line ${lineNo})`);
+      const stem = outputStem(done, lineNo, record, width);
+      // json.dump(record, ensure_ascii=False, indent=2) — no trailing newline
+      writeText(path.join(outDir, `${stem}.json`), JSON.stringify(record, null, 2));
+      index.push(
+        `${zeroPad(done, width)}\t${pyStr(record.id ?? "-")}\t${recordLabel(record)}\t(line ${lineNo})`
+      );
       opts.onProgress?.(done, total);
     }
     if (!aborted()) writeText(path.join(outDir, "_index.txt"), index.join("\n") + "\n");
   } else {
     const combined = [`# Conversation: ${name}\n`];
-    for (const { record } of messages) {
+    for (const { lineNo, record } of records) {
       if (aborted()) break;
       done++;
-      const role = roleOf(record.message);
-      const msgId = pyStr("id" in record ? record.id : "?");
-      const text = recordReadable(record);
-      writeText(path.join(outDir, `${zeroPad(done, width)}_${role}_${msgId}.txt`), text);
+      const stem = outputStem(done, lineNo, record, width);
+      const text = recordReadable(record, lineNo);
+      writeText(path.join(outDir, `${stem}.txt`), text);
       combined.push(text);
       opts.onProgress?.(done, total);
     }
     if (!aborted()) writeText(path.join(outDir, "_conversation.txt"), combined.join("\n"));
   }
 
-  const isAborted = done < total;
-  const summary = isAborted
-    ? `  ${name}: ${done}/${total} messages (ABORTED) -> ${outDir}`
+  const wasAborted = done < total;
+  const summary = wasAborted
+    ? `  ${name}: ${done}/${total} records (ABORTED) -> ${outDir}`
     : mode === "json"
-      ? `  ${name}: ${total} messages -> ${outDir}`
-      : `  ${name}: ${total} messages (decoded \\n) -> ${outDir}`;
-  return { count: done, outDir, summary, warnings, aborted: isAborted };
+      ? `  ${name}: ${total} records -> ${outDir}`
+      : `  ${name}: ${total} records (decoded \\n) -> ${outDir}`;
+  return { count: done, outDir, summary, warnings, aborted: wasAborted };
 }
 
 // ---------------------------------------------------------------------------
@@ -505,9 +589,9 @@ function openFolder(dir: string): void {
 export default function (pi: ExtensionAPI) {
   pi.registerCommand("convert_jsonl_conv", {
     description:
-      "Convert a pi session .jsonl into readable .txt messages, standalone TS port, no Python needed (auto-finds the file) — /convert_jsonl_conv <name.jsonl | unique fragment> [--json]",
+      "Convert a pi session .jsonl into readable .txt files — ONE FILE PER LINE, every record type kept (no filtering), standalone TS, no Python (auto-finds the file) — /convert_jsonl_conv <name.jsonl | unique fragment> [--json]",
     async handler(args, ctx) {
-      // Flags: default readable mode; --json switches to per-message .json output.
+      // Flags: default readable mode; --json switches to per-line .json output.
       const jsonMode = /(^|\s)--json(\s|$)/.test(args ?? "");
       const query = (args ?? "")
         .replace(/(^|\s)--json(?=\s|$)/g, " ")
@@ -523,7 +607,7 @@ export default function (pi: ExtensionAPI) {
 
       const outcome = convertSession(src, jsonMode ? "json" : "readable", undefined, {
         isAborted: () => ctx.signal?.aborted === true,
-        onProgress: (done, total) => ctx.ui.setStatus(STATUS_KEY, `${done}/${total} messages`),
+        onProgress: (done, total) => ctx.ui.setStatus(STATUS_KEY, `${done}/${total} records`),
       });
       ctx.ui.setStatus(STATUS_KEY, undefined);
 

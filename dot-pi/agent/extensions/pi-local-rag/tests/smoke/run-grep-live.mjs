@@ -12,7 +12,7 @@
 //     `theme.fg`; the reference renderer passes `theme.fg.bind(theme)`,
 //     extensions/subagent/index.ts:946/978/1061/1152);
 //   * the smoke child has NO tools → no toolCall display item → the broken
-//     call site is never reached; the G child (read/grep/find/ls/bash) emits a
+//     call site is never reached; the researcher child (read/grep/find/ls/bash) emits a
 //     toolCall message_end on its FIRST assistant turn → every later widget
 //     frame throws inside the setWidget factory. The real harness invokes that
 //     factory SYNCHRONOUSLY inside ctx.ui.setWidget (interactive-mode.js:1870
@@ -20,8 +20,8 @@
 //     runVisibleSubagent.render()'s silent `catch {}` → the widget component
 //     is never replaced → frozen first snapshot.
 //
-// WHAT THIS CHECK DOES (the G path, not the smoke path):
-//   1. spawns a DETERMINISTIC fake pi CLI that emits the REAL captured G child
+// WHAT THIS CHECK DOES (the all-grep-full path, not the smoke path):
+//   1. spawns a DETERMINISTIC fake pi CLI that emits the REAL captured researcher child
 //      event shapes (rag-probe-raw.jsonl: message_start/update(toolcall_delta/
 //      text_delta)/message_end with content part {type:"toolCall",id,name,
 //      arguments} + usage, then agent_end);
@@ -214,7 +214,7 @@ const makeCtx = () => {
 };
 const ctx = makeCtx();
 
-// ── 5. drive the PRODUCTION G path ───────────────────────────────────────────
+// ── 5. drive the PRODUCTION all-grep-full path ───────────────────────────────────────────
 const PROMPT = "List every documented option of /rag compare (file:line citations).";
 let frame = null;
 let res = null;
@@ -246,7 +246,7 @@ const growthSteps = (() => {
 const logLines = errLog.join("");
 const tagCount = (logLines.match(new RegExp(WIDGET_TAG.replace(/[[\]]/g, "\\$&"), "g")) ?? []).length;
 
-check("G1 live widget GROWS on the G path (real theme, G event shapes)", growthSteps.n >= 4,
+check("G1 live widget GROWS on the all-grep-full path (real theme, child event shapes)", growthSteps.n >= 4,
   growthSteps.n >= 4
     ? `${growthSteps.n - 1} growth steps over ${texts.length} committed frames: ${growthSteps.lens.slice(0, 6).join(" < ")}${growthSteps.lens.length > 6 ? " < …" : ""}`
     : `FROZEN — only ${growthSteps.n} growing frame(s) of ${texts.length} committed: lengths ${growthSteps.lens.join(" < ")} — widget stays at its first snapshot like the reported session`);
@@ -284,7 +284,7 @@ check("G6 every factory throw is REPORTED with the live-render tag on stderr",
     ? `no throws; tag lines=${tagCount}`
     : `${factoryThrows.length} throws vs ${tagCount} logged "${WIDGET_TAG}" line(s) — silent swallow`);
 
-// ── 6b. THINKING SUITE T0–T5 — the G (grep & expand) reasoning gap ───────────────────
+// ── 6b. THINKING SUITE T0–T5 — the all-grep-full reasoning gap ───────────────────
 // Real-child evidence this guards (live-display.log, 2026-10-16 real runs
 // 17:56:14 / 17:57:58 / 18:00:44 + capture-before.raw.jsonl): assistant
 // message_end blocks arrived as ONLY [toolCall…]/[text] and ZERO
@@ -308,7 +308,7 @@ try { modelsDoc = JSON.parse(readFileSync(join(homedir(), ".pi", "agent", "model
 {
   const qwen = modelsDoc?.providers?.alan?.models?.find((m) => m?.id === "qwen-3.8-27b");
   const compat = modelsDoc?.providers?.alan?.compat;
-  check("T0 G model declares the reasoning capability + no reasoning_effort (400-class) leak",
+  check("T0 model declares the reasoning capability + no reasoning_effort (400-class) leak",
     qwen?.reasoning === true && compat?.supportsReasoningEffort === false,
     `reasoning=${qwen?.reasoning} compat=${JSON.stringify(compat)} — pi gates thinking on model.reasoning (getSupportedThinkingLevels → [\"off\"] otherwise) and the gateway rejects reasoning_effort=high with HTTP 400`);
   const idxSrc = readOpt(join(homedir(), ".pi", "agent", "extensions", "pi-local-rag", "index.ts")) ?? "";
@@ -378,7 +378,7 @@ try { modelsDoc = JSON.parse(readFileSync(join(homedir(), ".pi", "agent", "model
 //   U4/U5 ragThinkingLevel default "high" + save/load round-trip (TEMP
 //      PI_RAG_DIR — the live ~/.pi/rag config is never touched);
 //   U7–U10 resolveReasoning reducer: bogus → error listing the valid enum
-//      for the model the next G run uses; off|HIGH → set + model-named
+//      for the model the next all-grep-full run uses; off|HIGH → set + model-named
 //      confirmation; no arg → current + supported in one line;
 //   U6 config "off" → spawn argv reflects `--thinking off`.
 {
@@ -514,18 +514,18 @@ try {
     signal: ctrl.signal,
     appendFrame: (f) => { escFrame.out = f.outcome; },
   });
-  check("R5 escape: pre-aborted G run → escaped=false ok + escaped frame (no injection)",
+  check("R5 escape: pre-aborted child run → escaped=false ok + escaped frame (no injection)",
     esc.ok === false && esc.escaped === true && escFrame.out === "escaped",
     `ok=${esc.ok} escaped=${esc.escaped} frame=${escFrame.out}`);
 } catch (e) {
-  check("R5 escape: pre-aborted G run → escaped=false ok + escaped frame (no injection)", false, String(e));
+  check("R5 escape: pre-aborted child run → escaped=false ok + escaped frame (no injection)", false, String(e));
 }
 
 // ── 8. ROUND-3: a lone-\u001b INPUT sequence killed live runs at +1.5 s ──────
 // HARD EVIDENCE (real trace):
 //   live-display.log 17:30:43.366 `run start` → 17:30:44.834 toolcall_start →
 //   17:30:44.911 LAST toolcall_delta → 17:30:44.935 `last=escaped` — the run
-//   (pid=20688, current HEAD, NO caller signal: the G path passes none,
+//   (NO caller signal: the all-grep-full path passes none,
 //   subprocessGrep.ts / index.ts:216-222) died 1.5 s in, mid-first-toolcall.
 // MWE (temp folder, real pi-tui StdinBuffer) proved WHICH trigger: of
 // ENTER/printable/chunked-arrow/Ctrl+O NOTHING aborts (all done); only an input

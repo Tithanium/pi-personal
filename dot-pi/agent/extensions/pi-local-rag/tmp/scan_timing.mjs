@@ -1,0 +1,11 @@
+﻿import { performance } from "node:perf_hooks";
+import { loadConfig, saveConfig } from "../config.ts";
+import { collectFromTrackedAsync, fileHashAsync } from "../chunking.ts";
+const cfg = loadConfig();
+let t = performance.now();
+const files = await collectFromTrackedAsync(cfg);
+const tWalk = performance.now() - t;
+t = performance.now();
+const hashes = await fileHashAsync(files, undefined, 5000);
+const tHash = performance.now() - t;
+console.log(JSON.stringify({ files: files.length, walkMs: Math.round(tWalk), hashMs: Math.round(tHash), hashed: hashes.size }));

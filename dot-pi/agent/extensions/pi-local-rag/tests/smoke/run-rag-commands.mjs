@@ -15,16 +15,12 @@
  *      (+ warn flag), absent key → default WITHOUT warning;
  *   3. resolveGrepModel precedence — opts.model > ragModel (if valid) > ctx.model
  *      > GREP_MODEL, incl. an INVALID stored ragModel falling back to the session
- *      model with a fallbackNote (never an unknown model spawned);
- *   3. resolveGrepModel precedence — opts.model > ragModel (if valid) > ctx.model
- *      > GREP_MODEL, incl. an INVALID stored ragModel falling back to the session
  *      model with a fallbackNote (never an unknown model spawned), and a
  *      NUMBER-typed stored value coerced instead of throwing a TypeError;
  *   4. config defaults — defaultConfig() + loadConfig() fill the ABSENT
  *      ragModel/ragProfile keys, asserted HERMETICALLY against defaultConfig()
  *      in a temp PI_RAG_DIR (the live ~/.pi/rag/config.json is never read or
- *      written by this test — deriving the expectation from it was
- *      tautological);
+ *      written by this test);
  *   5. registry-broken signal — a BROKEN model registry (getAvailable throws /
  *      getError() set) yields a \"registry UNAVAILABLE\" error, never
  *      \"(registry empty)\" candidates, and the probe never throws;
@@ -131,7 +127,7 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
   });
   check("assignment: set resolves provider/id + names the next run",
     outSet.kind === "set" && outSet.ref === "anthropic/claude-sonnet-4-5" &&
-    outSet.line.includes("applies from the next grep & expand run"), JSON.stringify(outSet));
+    outSet.line.includes("applies from the next all-grep-full run"), JSON.stringify(outSet));
 
   const outErr = resolveModelAssignment("totally-unknown-model", REGISTRY, {
     effective: "sess/current-model", source: "session model",
@@ -203,20 +199,19 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
   const set = resolveProfileChoice("OKF-WIKI", "all-grep-full");
   check("profile: valid name accepted case-insensitively → canonical name",
     set.kind === "set" && set.profile === "okf-wiki", JSON.stringify(set));
-  // Consolidation 2026-10-18: the removed names are INVALID INPUT now —
+  // Names outside RAG_PROFILES are INVALID INPUT —
   // error listing the 4 live names, NEVER a silent set.
   const removed = resolveProfileChoice("OKF-ONLY", "all-grep-full");
-  check("profile: removed name (okf-only) → error, never a silent set",
+  check("profile: unknown name (okf-only) → error, never a silent set",
     removed.kind === "error" &&
-    removed.line === 'invalid subagent profile "OKF-ONLY" — valid: okf-wiki, okf-agent, all-grep-full, grep-vector (case-insensitive)',
+    removed.line === 'invalid subagent profile "OKF-ONLY" — valid: okf-wiki, okf-agent, all-grep-full (case-insensitive)',
     JSON.stringify(removed));
-  // PICKER CLEANUP 2026-10-18: "all-grep" itself moved to the REMOVED side —
-  // its row left the picker, so it is a invalid SPELLING like okf-only/grep5.
+  // "all-grep" is not a live row — an invalid SPELLING like okf-only/grep5.
   const removedGrep = resolveProfileChoice("all-grep", "okf-wiki");
-  check("profile: removed name (all-grep) → error listing the 4 live names (row removed 2026-10-18)",
+  check("profile: unknown spelling (all-grep) → error listing the 3 live names",
     removedGrep.kind === "error" &&
-    ["okf-wiki", "okf-agent", "all-grep-full", "grep-vector"].every((n) => removedGrep.line.includes(n)) &&
-    removedGrep.line.startsWith('invalid subagent profile "all-grep" — valid: okf-wiki, okf-agent, all-grep-full, grep-vector'),
+    ["okf-wiki", "okf-agent", "all-grep-full"].every((n) => removedGrep.line.includes(n)) &&
+    removedGrep.line.startsWith('invalid subagent profile "all-grep" — valid: okf-wiki, okf-agent, all-grep-full'),
     JSON.stringify(removedGrep));
 
   const err = resolveProfileChoice("bogus", "all-grep-full");
@@ -233,17 +228,16 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
   check("profile: invalid STORED value → auto-fallback default okf-agent + warn flag",
     storedBad.profile === "okf-agent" && storedBad.fellBack === true, JSON.stringify(storedBad));
 
-  // grep5 (and its "GREP5" casing probe) is GONE from RAG_PROFILES — the
-  // any-case VALID-stored-value intent is re-pinned on the live
-  // all-grep-full row (the bare all-grep row left the picker in the
-  // 2026-10-18 cleanup → it is INVALID now, asserted right below).
+  // The any-case VALID-stored-value intent is pinned on the live
+  // all-grep-full row (the bare all-grep row is not live → INVALID,
+  // asserted right below).
   const storedOk = normalizeRagProfile("ALL-GREP-FULL");
   check("profile: valid stored value (any case) kept, no warn",
     storedOk.profile === "all-grep-full" && storedOk.fellBack === false, JSON.stringify(storedOk));
 
-  // PICKER CLEANUP 2026-10-18: a STORED legacy "all-grep" is now stale —
-  // normalizeRagProfile falls back to the DEFAULT (okf-agent) with
-  // fellBack=true, exactly like any other unknown name.
+  // A STALE stored "all-grep" → normalizeRagProfile falls back to the
+  // DEFAULT (okf-agent) with fellBack=true, exactly like any other
+  // unknown name.
   const legacyAllGrep = normalizeRagProfile("all-grep");
   check("profile: legacy STORED all-grep → INVALID → fellBack=true → DEFAULT okf-agent",
     legacyAllGrep.profile === "okf-agent" && legacyAllGrep.fellBack === true &&
@@ -272,51 +266,51 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
   const ctx = stubCtx(SESSION_MODEL);
 
   const optsWins = resolveGrepModelDetail({ model: "explicit/override", ctx, ragModel: "alan/qwen-3.8-27b" });
-  check("G model: opts.model beats ragModel + session",
+  check("model: opts.model beats ragModel + session",
     optsWins.model === "explicit/override" && optsWins.source === "opts", JSON.stringify(optsWins));
 
   const ragWins = resolveGrepModelDetail({ ctx, ragModel: "anthropic/claude-sonnet-4-5" });
-  check("G model: valid ragModel beats session model",
+  check("model: valid ragModel beats session model",
     ragWins.model === "anthropic/claude-sonnet-4-5" && ragWins.source === "rag-model" &&
     ragWins.fallbackNote === undefined, JSON.stringify(ragWins));
 
   const ragCase = resolveGrepModelDetail({ ctx, ragModel: "ALAN/GPT-OSS-120B" });
-  check("G model: stored ragModel re-validated case-insensitively + normalized",
+  check("model: stored ragModel re-validated case-insensitively + normalized",
     ragCase.model === "alan/gpt-oss-120b" && ragCase.source === "rag-model", JSON.stringify(ragCase));
 
   const invalid = resolveGrepModelDetail({ ctx, ragModel: "ghost/removed-model" });
-  check("G model: INVALID stored ragModel → falls back to SESSION model + note",
+  check("model: INVALID stored ragModel → falls back to SESSION model + note",
     invalid.model === "sess/current-model" && invalid.source === "session" &&
     typeof invalid.fallbackNote === "string" && invalid.fallbackNote.includes("ghost/removed-model"),
     JSON.stringify(invalid));
 
   const invalidNoSession = resolveGrepModelDetail({ ragModel: "ghost/removed-model" });
-  check("G model: invalid ragModel without session → GREP_MODEL (last resort) + note",
+  check("model: invalid ragModel without session → GREP_MODEL (last resort) + note",
     invalidNoSession.model === GREP_MODEL && invalidNoSession.source === "default" &&
     typeof invalidNoSession.fallbackNote === "string", JSON.stringify(invalidNoSession));
 
   const sessionOnly = resolveGrepModelDetail({ ctx });
-  check("G model: no ragModel → session model",
+  check("model: no ragModel → session model",
     sessionOnly.model === "sess/current-model" && sessionOnly.source === "session", JSON.stringify(sessionOnly));
 
   const nothing = resolveGrepModelDetail({});
-  check("G model: nothing available → GREP_MODEL", nothing.model === GREP_MODEL && nothing.source === "default",
+  check("model: nothing available → GREP_MODEL", nothing.model === GREP_MODEL && nothing.source === "default",
     JSON.stringify(nothing));
 
   // String form consumed by runSubprocessGrep (same precedence; stderr note stripped here).
   const strFallback = resolveGrepModel({ ctx, ragModel: "ghost/removed-model" });
-  check("G model: resolveGrepModel(string) applies the same fallback",
+  check("model: resolveGrepModel(string) applies the same fallback",
     strFallback === "sess/current-model", strFallback);
 
   const sourceTexts = ["opts", "rag-model", "session", "default"].map(modelSourceText);
-  check("G model: source phrases for /rag model + status",
+  check("model: source phrases for /rag model + status",
     JSON.stringify(sourceTexts) === JSON.stringify(["explicit override", "registry assignment", "session model", "built-in default"]),
     JSON.stringify(sourceTexts));
 
-  // NUMBER-typed stored ragModel: coerced at the boundary instead of
-  // aborting the whole G dispatch (TypeError on .trim()).
+  // NUMBER-typed stored ragModel: coerced at the boundary so the reader
+  // never throws (TypeError on .trim()).
   const numericStored = resolveGrepModelDetail({ ctx, ragModel: 123 });
-  check("G model: NUMBER-typed stored ragModel coerced (no TypeError) → session fallback + note",
+  check("model: NUMBER-typed stored ragModel coerced (no TypeError) → session fallback + note",
     numericStored.model === "sess/current-model" && numericStored.source === "session" &&
     typeof numericStored.fallbackNote === "string" && numericStored.fallbackNote.includes("123"),
     JSON.stringify(numericStored));
@@ -361,11 +355,10 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     buildModelCompletionItems("no-such-model", REGISTRY) === null,
     String(buildModelCompletionItems("no-such-model", REGISTRY)));
 
-  // Help footer — REMOVAL round (user decision): /rag effort is the ONLY
-  // interface editing ragThinkingLevel (bare = picker, /rag effort <level> =
-  // arg form); the old 'NO /rag effort' denial AND the /rag reasoning mention
-  // must BOTH be gone.
-  check("help footer: effort-only (bare = picker + arg form) + ragThinkingLevel named + '/rag reasoning' GONE",
+  // Help footer: /rag effort is the ONLY interface editing ragThinkingLevel
+  // (bare = picker, /rag effort <level> = arg form); no '/rag reasoning'
+  // mention may appear in the footer text.
+  check("help footer: effort-only (bare = picker + arg form) + ragThinkingLevel named + '/rag reasoning' ABSENT",
     RAG_HELP_EFFORT_FOOTER.includes("/rag effort") &&
     RAG_HELP_EFFORT_FOOTER.includes("ragThinkingLevel") &&
     RAG_HELP_EFFORT_FOOTER.includes("<level>") &&
@@ -380,8 +373,8 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     prow.includes("Subagent profile:") && prow.includes("okf-wiki") && prow.includes("(wiki funnel)"),
     JSON.stringify(prow));
   const drow = buildGrepModelStatusRow(flat, { model: "sess/current-model", source: "session" }, "");
-  check("status row: grep & expand (G) model (label + value + source phrase + assignment)",
-    drow.includes("grep & expand (G):") && drow.includes("sess/current-model") &&
+  check("status row: all-grep-full model (label + value + source phrase + assignment)",
+    drow.includes("all-grep-full:") && drow.includes("sess/current-model") &&
     drow.includes("source: session model") && drow.includes("assignment: (none)"),
     JSON.stringify(drow));
 
@@ -395,10 +388,9 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     indexSrc.includes("buildGrepModelStatusRow("),
     "index.ts source");
 
-  // REMOVAL round (user decision — confusing next to /rag effort): the
-  // command name `/rag reasoning` must be GONE from PRODUCTION text. This test
-  // file may still mention the old command; only index.ts + subprocessGrep.ts
-  // production sources count — fail-first: failed pre-removal.
+  // Command-name contract: `/rag reasoning` must not appear in production
+  // text — only this test file may reference it. Sources counted:
+  // index.ts + subprocessGrep.ts.
   const prodSubSrc = readFileSync(new URL("../../subprocessGrep.ts", import.meta.url), "utf-8");
   const countReasoningCmd = (s) => (s.match(/\/rag reasoning/g) || []).length;
   check("removal: ZERO `/rag reasoning` occurrences in index.ts + subprocessGrep.ts production text",
@@ -409,71 +401,70 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
   // reads through the SAME shared effectiveFrom() helper the hook dispatches
   // on, and the tag itself carries the two truthfulness markers.
   const okfActive = buildSubprocessStatusTag(
-    { ragProfile: "okf-wiki", ragSubprocess: "D", ragSubagentHookBlocking: true });
-  check("status tag: okf-wiki wins + override note (stored D aliases to the G short code) when the hook WOULD run it",
-    okfActive === "subprocess=Okf (ragSubprocess=G overridden by profile)", okfActive);
+    { ragProfile: "okf-wiki", ragSubprocess: "smoke", ragSubagentHookBlocking: true });
+  check("status tag: okf-wiki wins + override note (stored smoke + profile) when the hook WOULD run it",
+    okfActive === "subprocess=Okf (ragSubprocess=smoke overridden by profile)", okfActive);
   const okfDormant = buildSubprocessStatusTag(
-    { ragProfile: "okf-wiki", ragSubprocess: "D", ragSubagentHookBlocking: false });
+    { ragProfile: "okf-wiki", ragSubprocess: "smoke", ragSubagentHookBlocking: false });
   check("status tag: blocking off → (hook inactive), Okf NEVER printed as active",
     okfDormant ===
-      "subprocess=Okf (ragSubprocess=G overridden by profile) (hook inactive)", okfDormant);
+      "subprocess=Okf (ragSubprocess=smoke overridden by profile) (hook inactive)", okfDormant);
   const nullEdit = buildSubprocessStatusTag(
     { ragProfile: "all-grep-full", ragSubprocess: null, ragSubagentHookBlocking: true });
-  check("status tag: hand-edited ragSubprocess null → subprocess=grep & expand (process name, no bogus override)",
-    nullEdit === "subprocess=grep & expand", nullEdit);
-  const dDormant = buildSubprocessStatusTag(
-    { ragProfile: "all-grep-full", ragSubprocess: "D", ragSubagentHookBlocking: false });
-  check("status tag: blocking off marks ANY subprocess (here grep & expand) hook-inactive",
-    dDormant === "subprocess=grep & expand (hook inactive)", dDormant);
+  check("status tag: hand-edited ragSubprocess null → subprocess=all-grep-full (process name, no bogus override)",
+    nullEdit === "subprocess=all-grep-full", nullEdit);
+  const kmDormant = buildSubprocessStatusTag(
+    { ragProfile: "all-grep-full", ragSubprocess: "smoke", ragSubagentHookBlocking: false });
+  check("status tag: blocking off marks ANY process (here the stored smoke) hook-inactive",
+    kmDormant === "subprocess=smoke (hook inactive)", kmDormant);
   check("shared reader: hook and status use the ONE effectiveFrom() composition",
-    effectiveFrom({ ragProfile: "all-grep-full", ragSubprocess: null }).effective === "G" &&
-    effectiveFrom({ ragProfile: "okf-wiki", ragSubprocess: "D" }).effective === "Okf",
+    effectiveFrom({ ragProfile: "all-grep-full", ragSubprocess: null }).effective === "all-grep-full" &&
+    effectiveFrom({ ragProfile: "okf-wiki", ragSubprocess: "smoke" }).effective === "Okf",
     "effectiveFrom");
   check("index.ts composes the tested subprocess tag into the status row",
     indexSrc.includes("const subTag = buildSubprocessStatusTag(config)") &&
     indexSrc.includes("${subTag}"), "index.ts source");
 }
 
-// === 7. normalizeRagSubprocess back-compat (stored legacy values → G) ======
-// A stored legacy A/B/C/EF value must resolve to "G" (one fallback note),
-// G/S and the stored "d" alias pass through SILENTLY (no note), null/absent
-// defaults quietly, garbage/number-typed values never throw.
+// === 7. normalizeRagSubprocess validation (stored process names) ===========
+// The accepted stored names are "all-grep-full" / "smoke" (any case);
+// null/absent defaults quietly to "all-grep-full"; any other stored value
+// resolves to "all-grep-full" with one fallback note; garbage/number-typed
+// values never throw.
 {
-  const legacy = [
-    normalizeRagSubprocess("A"), normalizeRagSubprocess("a"),
-    normalizeRagSubprocess("EF"), normalizeRagSubprocess("ef"),
-    normalizeRagSubprocess("B"), normalizeRagSubprocess("C"),
-  ];
-  const legacyFrom = effectiveFrom({ ragProfile: "all-grep-full", ragSubprocess: "A" });
-  check("norm: legacy A/B/C/EF (any case) → G + fallback note",
-    legacy.every((r) => r.sub === "G" && r.fellBack === true) &&
-    legacyFrom.effective === "G" && legacyFrom.subFellBack === true,
-    JSON.stringify({ legacy, hook: legacyFrom }));
-  check("norm: G/D pass through case-insensitively, no note (stored d = SILENT accepted alias of G)",
-    normalizeRagSubprocess("G").sub === "G" && normalizeRagSubprocess("G").fellBack === false &&
-    normalizeRagSubprocess("D").sub === "G" && normalizeRagSubprocess("D").fellBack === false &&
-    normalizeRagSubprocess("d").fellBack === false &&
-    normalizeRagSubprocess("S").sub === "S" && normalizeRagSubprocess("S").fellBack === false &&
-    normalizeRagSubprocess("s").sub === "S" &&
-    normalizeRagSubprocess(" D ").fellBack === false,
-    JSON.stringify([normalizeRagSubprocess("S"), normalizeRagSubprocess(" D ")]));
-  check("norm: null/absent/empty → G quietly (no note)",
-    normalizeRagSubprocess(null).sub === "G" && normalizeRagSubprocess(null).fellBack === false &&
+  check("norm: process names accepted case-insensitively, no note",
+    normalizeRagSubprocess("all-grep-full").sub === "all-grep-full" &&
+    normalizeRagSubprocess("all-grep-full").fellBack === false &&
+    normalizeRagSubprocess("ALL-GREP-FULL").sub === "all-grep-full" &&
+    normalizeRagSubprocess(" all-grep-full ").fellBack === false &&
+    normalizeRagSubprocess("smoke").sub === "smoke" &&
+    normalizeRagSubprocess("smoke").fellBack === false &&
+    normalizeRagSubprocess("SMOKE").sub === "smoke",
+    JSON.stringify([normalizeRagSubprocess("all-grep-full"), normalizeRagSubprocess("smoke")]));
+  const unknowns = ["bogus", "wiki", "classic"].map((v) => normalizeRagSubprocess(v));
+  check("norm: unknown stored value → all-grep-full with one fallback note",
+    unknowns.every((r) => r.sub === "all-grep-full" && r.fellBack === true),
+    JSON.stringify(unknowns));
+  check("norm: null/absent/empty → all-grep-full quietly (no note)",
+    normalizeRagSubprocess(null).sub === "all-grep-full" && normalizeRagSubprocess(null).fellBack === false &&
     normalizeRagSubprocess(undefined).fellBack === false &&
     normalizeRagSubprocess("").fellBack === false,
     JSON.stringify([normalizeRagSubprocess(null), normalizeRagSubprocess(undefined)]));
-  check("norm: unknown garbage / number-typed value → G with a note, never throws",
-    normalizeRagSubprocess("bogus").sub === "G" && normalizeRagSubprocess("bogus").fellBack === true &&
-    normalizeRagSubprocess(5).sub === "G" && normalizeRagSubprocess(5).fellBack === true &&
+  check("norm: garbage / number-typed value → all-grep-full with a note, never throws",
+    normalizeRagSubprocess(5).sub === "all-grep-full" && normalizeRagSubprocess(5).fellBack === true &&
     normalizeRagSubprocess(5).stored === "5",
     JSON.stringify([normalizeRagSubprocess("bogus"), normalizeRagSubprocess(5)]));
-  check("norm: default config carries ragSubprocess G (current default token)",
-    defaultConfig().ragSubprocess === "G",
+  const legacyFrom = effectiveFrom({ ragProfile: "all-grep-full", ragSubprocess: "bogus" });
+  check("norm: unknown stored value through the shared reader → default process + fellBack note",
+    legacyFrom.effective === "all-grep-full" && legacyFrom.subFellBack === true,
+    JSON.stringify({ hook: legacyFrom }));
+  check("norm: default config carries ragSubprocess all-grep-full (the default process name)",
+    defaultConfig().ragSubprocess === "all-grep-full",
     JSON.stringify(defaultConfig().ragSubprocess));
 }
 
-// === 8. config schema = the current G/S/Okf key surface ===================
-// The schema carries ONLY the G/S/Okf-surface keys. A stored config that still
+// === 8. config schema = the current dispatch key surface ===================
+// The schema carries ONLY the current keys. A stored config that still
 // carries unknown stale keys must load fine (BOM preserved) and yield
 // EXACTLY the shrunken default key set (stale keys ignored, known overrides
 // applied); the dead keys must never re-enter defaultConfig().
@@ -507,7 +498,9 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
   const survivors = ["ragEnabled", "ragTopK", "ragScoreThreshold", "ragAlpha",
     "extraExtensions", "excludeExtensions", "trackedPaths", "excludePatterns",
     "ragSubagentHookBlocking", "ragSubagentHookTimeoutMs", "ragSubprocess",
-    "ragThinkingLevel", "ragModel", "ragProfile", "ragOkfCreation"]; // +ragOkfCreation (NEW FEATURE: `/rag okf creation` — key-count pin 14 → 15, conscious update)
+    "ragThinkingLevel", "ragModel", "ragProfile", "ragOkfCreation",
+    "mirrorSources", "mirrorDumpFolder", "mirrorDepth", "mirrorMaxPages",
+    "mirrorDelayMs", "mirrorRevalidatePerRun"]; // mirror v2 SWAP: mirrorEveryMs (age gate) REMOVED, mirrorRevalidatePerRun added — key-count stays the conscious pin 21 (earlier: ragOkfCreation 14→15; mirror +6 15→21)
   check("schema: dead keys ABSENT from defaultConfig(), every survivor present",
     dead.every((k) => !defKeys.includes(k)) && survivors.every((k) => defKeys.includes(k)) &&
     defKeys.length === survivors.length,
@@ -617,14 +610,14 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
       orphan.modelId === GREP_MODEL && orphan.supported.length === 0 && typeof orphan.sourceNote === "string",
       JSON.stringify(orphan));
 
-    // THE task-B correctness fix: reasoningContext must follow the CHILD model
-    // (the G child runs the ragModel override).
+    // reasoningContext must follow the CHILD model (the child runs the
+    // ragModel override).
     const rcChild = dsub.reasoningContext(fakeCtx, "mirror/qwen-3.8-27b");
-    check("w4 reasoningContext re-pointed: ragModel changes modelId + levels",
+    check("w4 reasoningContext: ragModel changes modelId + levels",
       rcChild.modelId === "mirror/qwen-3.8-27b" && rcChild.supported.length === 7 &&
       rcChild.supported.includes("xhigh"), JSON.stringify(rcChild));
     const rcSession = dsub.reasoningContext(fakeCtx, "");
-    check("w4 reasoningContext: no ragModel → session model (old graceful behavior kept)",
+    check("w4 reasoningContext: no ragModel → session model (graceful fallback)",
       rcSession.modelId === "sess/current-model" && JSON.stringify(rcSession.supported) === JSON.stringify(["off"]),
       JSON.stringify(rcSession));
   }
@@ -659,9 +652,9 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
       && help0 > 0 && helpSub > help0 && helpSub < helpIdx
       && src.includes("pi-local-rag: /rag subagent|effort|model"),
     `arr sub=${arrSub} idx=${arrIdx} | help sub=${helpSub} idx=${helpIdx} | arrays+help+desc`);
-  // REMOVAL round: the `reasoning` branch must be GONE (iReasoning === -1);
+  // The `reasoning` branch must be ABSENT (iReasoning === -1);
   // `effort` is the ONLY level command and stays BEFORE the unknown fall-through.
-  check("w4 wiring: /rag reasoning branch REMOVED + /rag effort dispatched BEFORE the unknown-subcommand fall-through",
+  check("w4 wiring: /rag reasoning branch ABSENT + /rag effort dispatched BEFORE the unknown-subcommand fall-through",
     iReasoning === -1 && iEffort > 0 && iEffort < iModel && iEffort < iUnknown,
     `reasoning=${iReasoning} effort=${iEffort} model=${iModel} unknown=${iUnknown}`);
   const effortW4Block = iEffort > 0 && iModel > iEffort ? src.slice(iEffort, iModel) : "";
@@ -699,10 +692,10 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     effortBlock.includes('[rag] /rag effort: no thinking levels'),
     `effortBlock=${effortBlock.length}ch select@${effSelectAt} fresh@${effFreshAt}`);
 
-  check("w4 wiring: /rag effort value completions are DYNAMIC (effortContext) — 'reasoning ' branch REMOVED",
+  check("w4 wiring: /rag effort value completions are DYNAMIC (effortContext) — no 'reasoning ' branch",
     src.includes('prefix.startsWith("effort ")') && !src.includes('startsWith("reasoning ")') &&
     src.includes("effortContext(completionCtx"), "index.ts source");
-  check("w4 wiring: /rag help carries the /rag effort row — '/rag reasoning [level]' row REMOVED",
+  check("w4 wiring: /rag help carries the /rag effort row — no '/rag reasoning [level]' row",
     src.includes('["/rag effort') && !src.includes('["/rag reasoning') && !src.includes("effort lives here"),
     "index.ts source");
   check("w4 wiring: help renders RAG_HELP_EFFORT_FOOTER",
@@ -732,17 +725,17 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     ? dsub.noModelMatchLine(...args) : "");
 
   // ── BLOCKER — bare pick of entry 0 (effective model) with NO stored
-  // assignment: old guard compared was="(none)" vs ref → fell through to a
-  // REAL write, silently pinning the session model as a ragModel. ──
+  // assignment must PIN = report "unchanged" and write NOTHING (the stored
+  // session model must never become a registry assignment). ──
   check("blk: shouldPinModelPick(stored, pickedRef, effectiveRef) exported as a pure guard",
     typeof dsub.shouldPinModelPick === "function",
-    typeof dsub.shouldPinModelPick === "function" ? "present (pure)" : "pre-fix: helper absent");
+    typeof dsub.shouldPinModelPick === "function" ? "present (pure)" : "helper absent");
   check("blk: NO stored + pick == effective (case-insens.) → PIN (no config write)",
     pin("", "alan/qwen-3.8-27b", "ALAN/QWEN-3.8-27B") === true, "expected true");
   check("blk: undefined / whitespace-only stored coerces to (none) → PIN",
     pin(undefined, "alan/qwen-3.8-27b", "alan/qwen-3.8-27b") === true &&
     pin("   ", "alan/qwen-3.8-27b", "alan/qwen-3.8-27b") === true, "expected true,true");
-  check("blk: a STORED assignment never pins (equal → unchanged / differ → write, as before)",
+  check("blk: a STORED assignment never pins (equal → unchanged / differ → write)",
     pin("alan/gpt-oss-120b", "alan/gpt-oss-120b", "alan/gpt-oss-120b") === false &&
     pin("alan/gpt-oss-120b", "alan/qwen-3.8-27b", "alan/gpt-oss-120b") === false,
     "expected false,false");
@@ -774,7 +767,7 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     title("m/x", "HIGH", ["off", "high"]) ===
       "RAG effort — m/x (current: HIGH — Enter keeps it)",
     String(title("m/x", "HIGH", ["off", "high"])));
-  check("minor1 wiring: effort select calls buildEffortSelectTitle — old always-true suffix GONE",
+  check("minor1 wiring: effort select calls buildEffortSelectTitle — suffix is truthful",
     effortBlock.includes("buildEffortSelectTitle(effort.modelId, stored, effort.supported)") &&
     !effortBlock.includes("current: ${stored} — Enter keeps it"), "index.ts source");
 
@@ -788,16 +781,15 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     noMatch("totally-unknown-model", REGISTRY) === reducerErr.line &&
     reducerErr.line.startsWith('no model matches "totally-unknown-model" — close candidates: ') &&
     reducerErr.line.endsWith(" (use /rag model provider/id; /rag model session clears)"),
-    noMatch("totally-unknown-model", REGISTRY) || "pre-fix: builder absent");
+    noMatch("totally-unknown-model", REGISTRY) || "builder absent");
   check("nit2b wiring: /rag model bare pick notifies via noModelMatchLine (no duplicated literal)",
     modelBlock.includes("noModelMatchLine(picked.ref, refsNow)"), "index.ts source");
 
-  // ── NIT 1 — the unknown-subcommand comment must show a GENUINELY unknown
-  // sample; '/rag effort high' is live now (stale 'banned' phrasing gone). ──
-  check("nit1: unknown-sub guard comment uses '/rag nonsense' — no stale 'banned' phrasing left",
-    src.includes("`/rag nonsense`") &&
-    !src.slice(src.indexOf("Unknown subcommand must NOT silently render"), src.indexOf("unknown /rag subcommand"))
-      .includes("banned") &&
+  // ── NIT 1 — the unknown-subcommand handler reports the unknown name and
+  // the help hint; no stale 'banned' phrasing anywhere. ──
+  check("nit1: unknown-sub notify carries the unknown name + /rag help hint — no stale 'banned' phrasing",
+    src.includes("unknown /rag subcommand") &&
+    src.includes("— see /rag help") &&
     !src.includes("/rag effort high` — a banned command") &&
     !/banned/i.test(dsubSrc), "index.ts/subprocessGrep.ts source");
 
@@ -932,38 +924,38 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     b ? `key=${RAG_STATUS_KEY} max=${RAG_STATUS_MAX}` : "absent — read ../../ragFooter.ts");
 
   // ── exact strings for all 4 kinds (THE format spec) ──
-  const inj = build({ kind: "injected", label: "grep & expand", ms: 723, tokensIn: 1500, tokensOut: 200 });
-  check("footer kind injected: exact string (G arm label = the process name)",
-    inj === "RAG grep & expand 723ms 1500↑/200↓", JSON.stringify(inj));
+  const inj = build({ kind: "injected", label: "all-grep-full", ms: 723, tokensIn: 1500, tokensOut: 200 });
+  check("footer kind injected: exact string (all-grep-full label = the process name)",
+    inj === "RAG all-grep-full 723ms 1500↑/200↓", JSON.stringify(inj));
   const noth = build({ kind: "nothing", label: "Okf", ms: 1200, why: "timeout after 30000 ms" });
   check("footer kind nothing: exact string (why carried verbatim)",
     noth === "RAG Okf 1200ms none — timeout after 30000 ms", JSON.stringify(noth));
-  const fail = build({ kind: "failed", label: "grep & expand", message: "exec refused" });
+  const fail = build({ kind: "failed", label: "all-grep-full", message: "exec refused" });
   check("footer kind failed: exact string",
-    fail === "RAG grep & expand FAILED — exec refused", JSON.stringify(fail));
+    fail === "RAG all-grep-full FAILED — exec refused", JSON.stringify(fail));
   const inact = build({ kind: "inactive", reason: "okf-wiki profile inactive" });
   check("footer kind inactive: exact string",
     inact === "RAG — okf-wiki profile inactive", JSON.stringify(inact));
 
   // ── control-char defense — footer contract = single line (pi-tps-live
   //    also sanitizes, but the BUILDER must never emit CR/LF itself) ──
-  const ctrl = build({ kind: "nothing", label: "grep & expand", ms: 10, why: "a\nb\rc" });
+  const ctrl = build({ kind: "nothing", label: "all-grep-full", ms: 10, why: "a\nb\rc" });
   check("footer control chars: why \"a\\nb\\rc\" → spaces, NO CR/LF/control in output",
-    ctrl === "RAG grep & expand 10ms none — a b c" && !/[\u0000-\u001f\u007f]/.test(ctrl), JSON.stringify(ctrl));
+    ctrl === "RAG all-grep-full 10ms none — a b c" && !/[\u0000-\u001f\u007f]/.test(ctrl), JSON.stringify(ctrl));
 
   // ── timeout-safe truncation: overlong message → EXACTLY RAG_STATUS_MAX ──
-  const long = build({ kind: "failed", label: "grep & expand", message: "x".repeat(500) });
+  const long = build({ kind: "failed", label: "all-grep-full", message: "x".repeat(500) });
   check("footer truncation: 500-char message → length === RAG_STATUS_MAX with … tail",
     long.length === RAG_STATUS_MAX && long.endsWith("…"),
     `len=${long.length} (want ${RAG_STATUS_MAX}) tail=${JSON.stringify(long.slice(-3))}`);
 
   // ── non-finite numbers → "?" fallback (CHOSEN behavior — never NaN/Infinity text) ──
-  const nf = build({ kind: "injected", label: "grep & expand", ms: NaN, tokensIn: NaN, tokensOut: Infinity });
+  const nf = build({ kind: "injected", label: "all-grep-full", ms: NaN, tokensIn: NaN, tokensOut: Infinity });
   check("footer non-finite: NaN/Infinity → \"?\" fallback (no literal NaN/Infinity in output)",
-    nf === "RAG grep & expand ?ms ?↑/?↓" && !/NaN|Infinity/.test(nf), JSON.stringify(nf));
-  const nf2 = build({ kind: "nothing", label: "grep & expand", ms: NaN, why: "run not ok" });
+    nf === "RAG all-grep-full ?ms ?↑/?↓" && !/NaN|Infinity/.test(nf), JSON.stringify(nf));
+  const nf2 = build({ kind: "nothing", label: "all-grep-full", ms: NaN, why: "run not ok" });
   check("footer non-finite: nothing-kind ms NaN → ?ms (no NaN text)",
-    nf2 === "RAG grep & expand ?ms none — run not ok" && !nf2.includes("NaN"), JSON.stringify(nf2));
+    nf2 === "RAG all-grep-full ?ms none — run not ok" && !nf2.includes("NaN"), JSON.stringify(nf2));
 
   // ── malformed input — never throws, footer-safe string ──
   for (const bad of [null, undefined, "x", 42, {}, { kind: "bogus", reason: "z" }]) {
@@ -977,7 +969,7 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     `${JSON.stringify(build(null))} / ${JSON.stringify(build({}))}`);
 
   // ── SOURCE PINS: rename-safe — the summary lives in ctx.ui.setStatus, the
-  //    four prompt-zone `[rag] subagent …` stderr writes are GONE (the `why`
+  //    four prompt-zone `[rag] subagent …` stderr writes are ABSENT (the `why`
   //    computation strings like "empty payload (nothing to inject)" STAY:
   //    they are arguments, not writes). ──
   const fSrc = readFileSync(new URL("../../index.ts", import.meta.url), "utf-8");
@@ -997,7 +989,7 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     "[rag] okf-only profile inactive",
   ];
   for (const m of legacyMarkers) {
-    check(`footer wiring: legacy write string GONE from index.ts: ${m}`,
+    check(`footer wiring: legacy write string ABSENT from index.ts: ${m}`,
       !fSrc.includes(m), "STILL PRESENT (read ../../index.ts)");
   }
   check("footer wiring: why-args KEPT (empty payload / run not ok / timeout — arguments, not writes)",
@@ -1072,7 +1064,7 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
 }
 
 // === 13. NEW FEATURE — `/rag okf creation [on|off]` (detached okf-creation
-// writer after G runs). Pure reducer + config key + persist round-trip + the
+// writer after all-grep-full runs). Pure reducer + config key + persist round-trip + the
 // index.ts wiring pins (completion entries, status row position, help row,
 // description enumeration, unknown-suggestion text). Fail-first. ===========
 {
@@ -1080,9 +1072,10 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
   const flat = { fg: (_c, s) => s };
   const idx13 = readFileSync(new URL("../../index.ts", import.meta.url), "utf-8");
 
-  // — default + the CONSCIOUSLY UPDATED key-count pin (14 → 15) —
-  check("okf-creation config: defaultConfig().ragOkfCreation === true (key #15 added to the schema)",
-    cmod.defaultConfig().ragOkfCreation === true && Object.keys(cmod.defaultConfig()).length === 15,
+  // — default + the CONSCIOUSLY UPDATED key-count pin (14 → 15 → 21 with the
+  // 6 mirror keys of the HTML-mirror pre-step) —
+  check("okf-creation config: defaultConfig().ragOkfCreation === true (schema key-count pin now 21)",
+    cmod.defaultConfig().ragOkfCreation === true && Object.keys(cmod.defaultConfig()).length === 21,
     JSON.stringify({ n: Object.keys(cmod.defaultConfig()).length, v: cmod.defaultConfig().ragOkfCreation }));
 
   // — pure reducer —
@@ -1133,7 +1126,7 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
   const profAt = idx13.indexOf("buildProfileStatusRow(th, profile, config.ragProfile");
   const okfRowAt = idx13.indexOf("buildOkfCreationStatusRow(th, config.ragOkfCreation !== false)");
   const grepRowAt = idx13.indexOf("buildGrepModelStatusRow(th, dModel");
-  check("okf-creation status wiring: the row is composed BETWEEN the ragProfile row and the G-model row",
+  check("okf-creation status wiring: the row is composed BETWEEN the ragProfile row and the all-grep-full model row",
     profAt > 0 && okfRowAt > profAt && grepRowAt > okfRowAt,
     `profile@${profAt} okf@${okfRowAt} model@${grepRowAt}`);
 
@@ -1171,6 +1164,108 @@ const SESSION_MODEL = { provider: "sess", id: "current-model" };
     idx13.includes('exclude|on|off|ext|okf creation"'), "index.ts source");
   check("okf-creation header: /rag okf creation documented in the file-top command list",
     idx13.includes("/rag okf creation [on|off] →"), "index.ts source");
+}
+
+// === 14. PDF null-exit-code reclassification (runPdfToTxt) ================
+// DEFECT: a pdf2text run that printed its terminal "no .pdf files found -
+// nothing to do." line (main() completed) but surfaced a NON-numeric err.code
+// still got the scary "exited without a status code" FAILED warning.
+// SEAM NOTE: runPdfToTxt / execFileAsync are module-private and UN-injectable
+// (index.ts is not headlessly importable), so this check extracts the SHIPPED
+// code verbatim from index.ts and EXECUTES it with stubbed inputs — the same
+// source-scan / PDF_PARSE_REGION-extraction idiom this suite already uses.
+// Fail-first: the pre-fix branch had no completed-run skip and no err/message
+// diagnostics, so checks 1, 3 and 4 FAIL against it.
+{
+  const pdfSrc = readFileSync(new URL("../../index.ts", import.meta.url), "utf-8");
+
+  // (a) the exitCode===null classification branch, quoted verbatim from index.ts
+  const iNull = pdfSrc.indexOf("if (out.exitCode === null) {");
+  const iNonZero = pdfSrc.indexOf("if (out.exitCode !== 0) {", iNull);
+  const branch = iNull > 0 && iNonZero > iNull ? pdfSrc.slice(iNull, iNonZero) : "";
+  const runBranch = (out, parsed) => {
+    const notes = [];
+    const fn = new Function("out", "parsed", "notify", "root", "command", "tail", "pdfDiagContext",
+      `${branch}\nreturn "FELL_THROUGH";`);
+    fn(out, parsed, (msg, level) => notes.push({ msg, level: level || "info" }),
+      "C:/roots/r1", "python pdf2text.py C:/roots/r1",
+      "pdf2text | pymupdf 1.28.2 | no .pdf files found - nothing to do.",
+      (c) => `command: ${c}; script: s.py; exists: true; cwd: C:/wd`);
+    return notes; // [] = silent success, [1 warning] = reported failure
+  };
+  const nullOut = (errorCode, errorMessage) => ({
+    exitCode: null, signal: null, killed: false, enoent: false,
+    errorCode, errorMessage, stdout: "", stderr: "",
+  });
+  const parsedRun = (noPdfs, converted) => ({
+    noPdfs, converted, found: null, skipped: null, failed: null, summary: null, failedFiles: [],
+  });
+
+  // (b) the errorCode / errorMessage mapping inside execFileAsync, quoted verbatim
+  const iMap = pdfSrc.indexOf("errorCode:", pdfSrc.indexOf("function execFileAsync"));
+  const iMapEnd = pdfSrc.indexOf("stdout:", iMap);
+  const mapSpan = iMap > 0 && iMapEnd > iMap ? pdfSrc.slice(iMap, iMapEnd) : "";
+  const mapFields = (rawCode, e) =>
+    new Function("rawCode", "e", `return ({ ${mapSpan} stdout: "" });`)(rawCode, e);
+
+  check("pdf null-exit seam: shipped branch + err mapping extracted executable from index.ts",
+    branch.includes("out.exitCode === null") && branch.includes("parsed.noPdfs") &&
+      mapSpan.includes("String(rawCode)") && mapSpan.includes("slice(0, 200)"),
+    `branch=${branch.length}ch map=${mapSpan.length}ch`);
+
+  // 1. completed "no .pdf files" run with a forced null code → SILENT success
+  const noPdfsRun = runBranch(
+    nullOut("ERR_CHILD_PROCESS_STDIO_MAXBUFFER", "Command failed: python pdf2text.py C:/roots/r1"),
+    parsedRun(true, null));
+  check("pdf null-exit: completed 'no .pdf files' run with null code warns NOTHING (reclassified as success)",
+    noPdfsRun.length === 0, JSON.stringify(noPdfsRun));
+
+  // 1b. same silence for the other completed-run shape (every PDF already sidecar'd)
+  const conv0Run = runBranch(nullOut(null, null), parsedRun(false, 0));
+  check("pdf null-exit: completed 0-converted run with null code warns NOTHING too",
+    conv0Run.length === 0, JSON.stringify(conv0Run));
+
+  // 2. terminated-early run: still warns AND carries the err code text
+  const early = runBranch(
+    nullOut("ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+      "Command failed: python pdf2text.py C:/roots/r1 -- child terminated on stdio buffer"),
+    parsedRun(false, null));
+  check("pdf null-exit: unfinished null-code run STILL warns and INCLUDES err code + message",
+    early.length === 1 && early[0].level === "warning" &&
+      early[0].msg.includes("exited without a status code") &&
+      early[0].msg.includes("err: ERR_CHILD_PROCESS_STDIO_MAXBUFFER") &&
+      early[0].msg.includes("message: Command failed: python pdf2text.py C:/roots/r1 -- child terminated" ) &&
+      early[0].msg.includes("tail:"),
+    JSON.stringify(early));
+
+  // 2b. genuinely absent diagnostics stay VISIBLE as "none" (the mystery case)
+  const empty = runBranch(nullOut(null, null), parsedRun(false, null));
+  check("pdf null-exit: a genuinely absent err says 'err: none' / 'message: none'",
+    empty.length === 1 && empty[0].msg.includes("err: none") && empty[0].msg.includes("message: none"),
+    JSON.stringify(empty));
+
+  // 3. WEAVING: failures>0 stays BEFORE the null branch; both diagnostics surfaces present
+  const failAt = pdfSrc.indexOf("if (failures > 0) {");
+  const msgHits = pdfSrc.split('out.errorMessage ?? "none"').length - 1;
+  const codeHits = pdfSrc.split('out.errorCode ?? "none"').length - 1;
+  check("pdf null-exit ordering: failures>0 BEFORE null-code branch, null-code BEFORE exitCode!==0",
+    failAt > 0 && failAt < iNull && iNull < iNonZero,
+    `failures@${failAt} null@${iNull} nonzero@${iNonZero}`);
+  check("pdf diagnostics: err+message surfaces in BOTH the null branch and the killed/timeout branch",
+    msgHits >= 2 && codeHits >= 2, `message-hits=${msgHits} code-hits=${codeHits}`);
+
+  // 4. execFileAsync mapping: exitCode semantics unchanged (numbers stay
+  //    numbers), non-numeric codes/message preserved as TEXT, clean err → nulls
+  const mMaxBuf = mapFields("ERR_CHILD_PROCESS_STDIO_MAXBUFFER", { message: "Command failed:  python  x\n  y" });
+  const mNumeric = mapFields(3, null);
+  const mAbsent = mapFields(undefined, null);
+  const mLong = mapFields(null, { message: "z".repeat(500) });
+  check("pdf mapping: non-numeric err.code preserved as text; numbers excluded",
+    mMaxBuf.errorCode === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
+      mMaxBuf.errorMessage === "Command failed: python x y" &&
+      mNumeric.errorCode === null && mAbsent.errorCode === null &&
+      mAbsent.errorMessage === null && mLong.errorMessage.length === 200,
+    JSON.stringify({ maxBuf: mMaxBuf, numeric: mNumeric.errorCode, absent: mAbsent, longLen: mLong.errorMessage.length }));
 }
 
 rmSync(PI_RAG_TEST_DIR, { recursive: true, force: true });

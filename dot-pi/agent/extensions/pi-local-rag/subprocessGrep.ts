@@ -1,12 +1,13 @@
 /**
- * subprocessGrep.ts — the ALL-GREP agent: PRODUCTION process G = "grep & expand".
+ * subprocessGrep.ts — the ALL-GREP researcher: the production process
+ * "all-grep-full".
  *
- * G is the served process: the thorough, corpus-grounded RESEARCHER
+ * It is the served process: the thorough, corpus-grounded RESEARCHER
  * that greps to locate, then reads to expand the evidence (the completeness
- * reference for every all-grep run). Unlike the research
+ * reference for every corpus run). Unlike the research
  * runner (tests/ab2/run-grep.mjs), the production child does NOT write a facts
  * JSON — its FINAL MESSAGE IS the injection payload: a Markdown context
- * (no size limit since the 2026-10-18 fair-comparison pass) with file:line citations, served through the same
+ * (NO SIZE LIMIT) with file:line citations, served through the same
  * <rag-context> contract as every other subprocess.
  *
  * Runtime shape:
@@ -14,8 +15,9 @@
  *     gets the classical-subagent panel AND the user-validated escape gate
  *     (escape kills only the child; the conversation resumes without it);
  *   - system prompt built DYNAMICALLY from config.trackedPaths (corpus list
- *     always current — no stale agent file), raw tools only, NO rag_* tools
- *     (a RAG tool would be circular for a research pass);
+ *     always current — no stale agent file), ONE tool belt for every dispatch
+ *     — raw read/grep/find/ls/bash PLUS the budgeted rag_query/rag_expand semantic
+ *     enrichment tools (every semantic hit verified by opening the file);
  *   - model: explicit opts.model > the stored /rag model assignment
  *     (ragModel, re-validated against the registry every run) > the CURRENT
  *     SESSION model > GREP_MODEL (resolveGrepModel below);
@@ -34,11 +36,11 @@ import { runVisibleSubagent, type SmokeRunResult } from "./subprocessSmoke.ts";
 import { ragEcho } from "./ragTerminal.ts";
 
 /**
- * The G reference model (run-grep.mjs MODEL) — NOT the DEFAULT
- * choice: kept exported as the LAST-RESORT fallback in resolveGrepModel (and
- * for explicit callers such as the R5 escape probe).
+ * The built-in reference model (run-grep.mjs MODEL) — NOT the DEFAULT
+ * choice: exported as the LAST-RESORT fallback in resolveGrepModel (and for
+ * explicit callers such as the escape probe).
  */
-export const GREP_MODEL = "alan/mimo-v26-flash-mopd"; // 2026-10-18: mimo v26 replaces qwen-3.8-27b (user directive: "use mimo for the rest of the work")—
+export const GREP_MODEL = "alan/mimo-v26-flash-mopd";
 
 /**
  * `(…k)` context-length tag for a `/rag model` picker row — BYTE-FOR-BYTE the
@@ -161,11 +163,9 @@ export function closeModelCandidates(
 }
 
 /**
- * The ONE composer of the `/rag model` no-match error line — the exact
- * strings (`no model matches "…" — close candidates: …`) used to be spelled
- * out TWICE (this reducer + index.ts's bare-pick re-validation after
- * ctx.ui.select). Both sites now share this builder, so the pinned text
- * cannot drift between the arg path and the popup path.
+ * The ONE composer of the `/rag model` no-match error line — this reducer and
+ * index.ts's bare-pick re-validation after ctx.ui.select share the builder,
+ * so the pinned text cannot drift between the arg path and the popup path.
  * Same ≤ 5 candidates and the same "(registry empty)" healthy-empty marker.
  */
 export function noModelMatchLine(
@@ -183,10 +183,10 @@ export function noModelMatchLine(
 export interface ModelCompletionItem { value: string; label: string; description: string }
 
 /**
- * Pure `/rag model <query>` completion builder — extracts the exact filtering
- * + value composition index.ts's `getArgumentCompletions` used inline, so
- * tests/smoke/run-rag-commands.mjs can pin the `model ${provider}/${id}`
- * full-argument replacement contract. Same registry source /rag model
+ * Pure `/rag model <query>` completion builder — the filtering + value
+ * composition index.ts's `getArgumentCompletions` hands to pi, pinned by
+ * tests/smoke/run-rag-commands.mjs (the `model ${provider}/${id}`
+ * full-argument replacement contract). Same registry source /rag model
  * validates against, ≤ 50 items, null on no match (pi then shows nothing).
  */
 export function buildModelCompletionItems(
@@ -200,7 +200,7 @@ export function buildModelCompletionItems(
   return items.length > 0 ? items.slice(0, 50) : null;
 }
 
-/** What the effective model for the NEXT grep & expand run is + WHY. */
+/** What the effective model for the NEXT all-grep-full run is + WHY. */
 export type GrepModelSource = "opts" | "rag-model" | "session" | "default";
 export interface GrepModelResolution {
   model: string;
@@ -229,8 +229,8 @@ export function resolveGrepModelDetail(opts: {
   if (opts.model) return { model: opts.model, source: "opts" };
 
   // String() coercion: a hand-edited config can store a JSON number/boolean
-  // (e.g. "ragModel": 123) — `.trim()` on it would throw a TypeError and
-  // abort the whole G dispatch instead of falling back.
+  // (e.g. "ragModel": 123) — `.trim()` must never throw in the reader: the
+  // value falls back to the default resolution instead.
   const stored = String(opts.ragModel ?? "").trim();
   const session = opts.ctx?.model;
   const sessionRef = session ? `${session.provider}/${session.id}` : undefined;
@@ -285,10 +285,10 @@ export function modelSourceText(
 }
 
 /**
- * The `/rag status` "grep & expand (G)" model row, extracted verbatim from the status widget
- * composition so run-rag-commands.mjs asserts the COMPOSED row (label + value
- * + source phrase + assignment) — wiring previously untested. `th` is
- * ctx.ui.theme (tests use a pass-through stub).
+ * The `/rag status` "all-grep-full" model row, extracted verbatim from the
+ * status widget composition so run-rag-commands.mjs asserts the COMPOSED row
+ * (label + value + source phrase + assignment). `th` is ctx.ui.theme (tests
+ * use a pass-through stub).
  */
 export function buildGrepModelStatusRow(
   th: RagRowTheme,
@@ -297,21 +297,21 @@ export function buildGrepModelStatusRow(
 ): string {
   const label = (k: string) => th.fg("dim", k.padEnd(18));
   const val = (v: string | number) => th.fg("success", String(v));
-  return "  " + label("grep & expand (G):") + val(grepModel.model) +
+  return "  " + label("all-grep-full:") + val(grepModel.model) +
     th.fg("dim", `  source: ${modelSourceText(grepModel.source)}  assignment: ${storedAssignment || "(none)"}`);
 }
 
 /**
- * The `/rag help` footer sentence (REMOVAL round: `/rag effort` is the ONLY
- * interface editing `ragThinkingLevel` — bare = the picker of the CHILD
- * model's supported levels, `/rag effort <level>` = the arg form; both facts
- * are about EFFORT alone). Exported so run-rag-commands.mjs pins the exact
- * wording instead of the wiring going unasserted; this constant must keep
- * the effort command present and the old level-subcommand alias absent (the
- * test asserts both).
+ * The `/rag help` footer sentence: `/rag effort` is the ONLY interface
+ * editing `ragThinkingLevel` — bare = the picker of the CHILD model's
+ * supported levels, `/rag effort <level>` = the arg form (both facts are
+ * about EFFORT alone). Exported so run-rag-commands.mjs pins the exact
+ * wording instead of the wiring going unasserted; the test also asserts the
+ * effort command is present in this text and the level-subcommand alias
+ * absent.
  */
 export const RAG_HELP_EFFORT_FOOTER =
-  "/rag effort edits ragThinkingLevel = the grep & expand (G) child thinking level — bare = picker of the levels the CHILD model supports, /rag effort <level> sets it directly";
+  "/rag effort edits ragThinkingLevel = the all-grep-full child thinking level — bare = picker of the levels the CHILD model supports, /rag effort <level> sets it directly";
 
 /**
  * Result of `/rag model [assignment]` — the pure reducer unit-tested by
@@ -327,7 +327,7 @@ export type ModelOutcome =
 export interface ModelAssignmentContext {
   /** Stored ragModel (already trimmed; empty/undefined = none). */
   assigned?: string;
-  /** What resolveGrepModelDetail picked for the next grep & expand run. */
+  /** What resolveGrepModelDetail picked for the next all-grep-full run. */
   effective: string;
   source: "registry assignment" | "session model" | "built-in default" | "explicit override";
 }
@@ -336,9 +336,9 @@ export interface ModelAssignmentContext {
  * Pure `/rag model [assignment]` reducer (accepts the same model references
  * pi's /model does — exact `provider/id` case-insensitive, or an unambiguous
  * bare id; see matchModelReference = findExactModelReferenceMatch replica):
- *   no arg      → show effective model for the NEXT grep & expand run + source;
+ *   no arg      → show effective model for the NEXT all-grep-full run + source;
  *   session|default → clear the stored assignment;
- *   match       → set: persist `provider/id` ("applies from the next grep & expand run");
+ *   match       → set: persist `provider/id` ("applies from the next all-grep-full run");
  *   no match    → error listing up to 5 close candidates — NEVER a silent
  *                 fallback on assignment (machine rule);
  *   registryError (4th arg, from registryUnavailable) → the error line SAYS
@@ -364,7 +364,7 @@ export function resolveModelAssignment(
   if (arg === "session" || arg === "default") {
     return {
       kind: "clear",
-      line: "rag model assignment cleared — next grep & expand run uses the session model (built-in default outside a session)",
+      line: "rag model assignment cleared — next all-grep-full run uses the session model (built-in default outside a session)",
     };
   }
   if (registryError) {
@@ -378,7 +378,7 @@ export function resolveModelAssignment(
   const match = matchModelReference(raw, available);
   if (match) {
     const ref = `${match.provider}/${match.id}`;
-    return { kind: "set", ref, line: `rag model: ${ref} saved (ragModel → applies from the next grep & expand run)` };
+    return { kind: "set", ref, line: `rag model: ${ref} saved (ragModel → applies from the next all-grep-full run)` };
   }
   // The no-match line comes from the SHARED builder (index.ts pops it verbatim
   // after a bare-picker pick) — one string, one place.
@@ -497,10 +497,7 @@ export function parseModelPick(picked: string): ModelPick {
  * YES exactly when there is NO stored assignment (`stored` trims to "" — the
  * default config state, and the same trim rule resolveGrepModelDetail applies to
  * stored ragModel) AND the picked ref is the effective model, case-
- * insensitively. The old guard compared `was = fresh.ragModel || "(none)"`
- * against the ref, so "(none)" never matched and Enter silently WROTE the
- * effective model into config.ragModel — pinning a session model as a
- * registry assignment. A STORED assignment keeps today's behavior: equal →
+ * insensitively. A STORED assignment keeps the ordinary behavior: equal →
  * unchanged, different → write (this helper returns false for it either way),
  * and a pick that differs from the effective model is a genuine new
  * assignment (also false → written). PURE — unit-tested in
@@ -552,12 +549,11 @@ export function buildEffortSelectTitle(
 }
 
 /**
- * The effort/reasoning context for THE MODEL THE NEXT G CHILD WILL
- * RUN. The known gap this fixes: reasoningContext used to evaluate
- * `getSupportedThinkingLevels` on `ctx.model` (the SESSION model), but the G
- * child runs the stored `ragModel` override when one is set (resolveGrepModel
- * precedence opts > ragModel > ctx.model > GREP_MODEL) — so the levels shown must
- * come from THE CHILD'S model.
+ * The effort/reasoning context for THE MODEL THE NEXT all-grep-full CHILD
+ * WILL RUN. The levels must come from THE CHILD'S model: the child runs the
+ * stored `ragModel` override when one is set (resolveGrepModel precedence
+ * opts > ragModel > ctx.model > GREP_MODEL), so `getSupportedThinkingLevels`
+ * resolves on that child model instead of `ctx.model` (the SESSION model).
  *
  * Resolution: modelId via resolveGrepModelDetail (same precedence the child
  * uses), then the Model OBJECT: `ctx.modelRegistry.find(provider, id)` first;
@@ -608,11 +604,10 @@ export function effortContext(
 }
 
 /**
- * Reasoning context: an alias for effortContext
- * so `/rag effort` shows the levels of THE CHILD model too. Signature kept
- * (2nd argument optional, defaults to no ragModel assignment); the return
- * shape `{ modelId, supported }` is unchanged — `supported: []` still means
- * "no model resolved / not found" (graceful: never guess a list).
+ * Reasoning context: an alias for effortContext so `/rag effort` shows the
+ * levels of THE CHILD model too (2nd argument optional, defaults to no
+ * ragModel assignment). `supported: []` means "no model resolved / not
+ * found" (graceful: never guess a list).
  */
 export function reasoningContext(ctx?: ExtensionContext, ragModel = ""): { modelId: string; supported: string[] } {
   const effort = effortContext(ctx, ragModel);
@@ -643,14 +638,14 @@ export function resolveReasoning(
   if (!arg) {
     const sup = supported.length
       ? supported.join(", ")
-      : `unknown — no session model resolved (grep & expand fallback ${modelId})`;
-    return { kind: "show", line: `reasoning: ${current} (supported: ${sup}) — next grep & expand run model: ${modelId}` };
+      : `unknown — no session model resolved (all-grep-full fallback ${modelId})`;
+    return { kind: "show", line: `reasoning: ${current} (supported: ${sup}) — next all-grep-full run model: ${modelId}` };
   }
   if (supported.includes(arg)) {
     return {
       kind: "set",
       level: arg,
-      line: `reasoning ${arg} saved (ragThinkingLevel → applies to ${modelId} from the next grep & expand run)`,
+      line: `reasoning ${arg} saved (ragThinkingLevel → applies to ${modelId} from the next all-grep-full run)`,
     };
   }
   const list = supported.length
@@ -660,7 +655,7 @@ export function resolveReasoning(
 }
 
 /**
- * grep & expand thinking level → spawn flag `--thinking high` (spawnRagSubagent pushes it
+ * all-grep-full thinking level → spawn flag `--thinking high` (spawnRagSubagent pushes it
  * iff `agent.thinkingLevel` is set). PI ONLY SENDS reasoning when BOTH this
  * flag is present AND models.json declares the model capability
  * `reasoning: true` (openai-completions request builder:
@@ -675,52 +670,54 @@ export function resolveReasoning(
  */
 export const GREP_THINKING_LEVEL = "high";
 
-/** Raw corpus tools only — never rag_* (research defines what IS in the corpus). */
+/** Raw corpus belt (filesystem-only — no rag_*). Kept as the SUBSET
+ *  reference: VECTOR_TOOLS = this belt + the two semantic tools. */
 export const GREP_TOOLS = ["read", "grep", "find", "ls", "bash"];
-/** grep + rag vector variant: the G belt PLUS the two budgeted semantic tools
- *  (hybrid BM25+vector over the pi-local-rag index — rag_query/rag_expand are
- *  registered in the child by index.ts, budget 8+8 calls per run). */
+/** THE tool belt of the researcher — one unbounded researcher for every
+ *  dispatch: the raw corpus belt PLUS the two budgeted semantic enrichment
+ *  tools (hybrid BM25+vector over the pi-local-rag index — rag_query/
+ *  rag_expand are registered in the child by index.ts, budget 8+8 calls per
+ *  run). */
 export const VECTOR_TOOLS = [...GREP_TOOLS, "rag_query", "rag_expand"];
-/** Tool allowlist for a dispatch variant — pure, test-pinned.
- *  grep-vector → VECTOR_TOOLS; every other value → classic G belt. */
-export function grepToolsForVariant(variant?: string): string[] {
-  return variant === "grep-vector" ? VECTOR_TOOLS : GREP_TOOLS;
+/** Tool allowlist for the researcher child — pure, test-pinned. The belt is
+ *  variant-independent (one unbounded research variant): every value incl.
+ *  unknown/legacy → VECTOR_TOOLS. The parameter is accepted (and ignored) so
+ *  every call site and test keeps its shape. */
+export function grepToolsForVariant(_variant?: string): string[] {
+  return [...VECTOR_TOOLS];
 }
 
 /** The exact final message meaning "off-corpus question → inject nothing". */
 export const GREP_UNRELATED = /^UNRELATED[.!]*$/i;
 
 /**
- * The production G system prompt: the thorough researcher, but deliverable
- * = CONTEXT PAYLOAD (not a facts file). Adapted from the research reference
- * prompt (tests/ab2/run-grep.mjs freshSystemPrompt).
+ * The production all-grep-full system prompt: the thorough researcher, but
+ * deliverable = CONTEXT PAYLOAD (not a facts file). The research reference
+ * prompt lives in tests/ab2/run-grep.mjs (freshSystemPrompt).
+ *
+ * SINGLE UNBOUNDED VARIANT: every dispatch renders the SAME full prompt (FULL
+ * MODE annex + rag_query/rag_expand enrichment annex, NO SIZE LIMIT). The
+ * `variant` parameter is accepted for call-site compatibility and does not
+ * change the rendered prompt.
  */
 export function buildGrepSystemPrompt(trackedPaths: string[], variant?: string): string {
-  // 2026-10-17: variant "all-grep-full" (the /rag subagent REFERENCE row) lifts
-  // the payload cap and adds a completeness-first annex; EVERY other value
-  // (undefined, "all-grep", ...) renders the classic prompt
-  // byte-identically — pinned by run-okf-subprocess.mjs source scans.
-  // classic branch — unpicked since 2026-10-18, kept as default for unknown variants
-  const full = variant === "all-grep-full";
-  const hybrid = variant === "grep-vector";
-  // 2026-10-18 fair-comparison pass: the classic 15 KB cap is REMOVED for
-  // every G variant (a per-method cap biases the cross-method benchmark) —
-  // `full` now only selects the FULL annex.
+  // ONE unbounded identity: `variant` is intentionally unused here.
+  void variant;
+  // NO payload cap: a per-method cap biases the cross-method benchmark.
   const capText =
     "NO SIZE LIMIT (completeness beats brevity — expand as far as the evidence warrants, several times over if needed)";
-  const fullAnnex = (full
-    ? "\n   FULL MODE (all-grep-full): read candidate files WHOLE instead of stopping at grep hits — enumerate EVERY fact bearing on the question (signatures, defaults, units, constraints, caveats, edge cases) with the decisive source lines quoted verbatim; a downstream judge grades the payload fact-by-fact against the complete expected set — aim at completeness 1.0; breadth first, then depth, for as long as it takes."
-    : hybrid
-      ? "\n   VECTOR MODE (grep + rag vector): START semantic recall with rag_query (hybrid BM25+vector search over this same corpus — it returns chunks with file, line range, matched scores and a preview): phrase each sub-ask as a natural-language question, then follow the hits with rag_expand to pull their surrounding context; verify every fact by opening the file with read/grep and quote the decisive lines. Use rag_query for concepts/paraphrases/synonyms that literal grep misses and grep for exact identifiers, flags and filenames — cross-check BOTH directions. Budgets: 8 rag_query + 8 rag_expand calls per run — once a budget reports EXHAUSTED, fall back to pure grep. Never cite a chunk you have not verified by opening the file."
-      : "");
+  const fullAnnex =
+    "\n   FULL MODE (all-grep-full): read candidate files WHOLE instead of stopping at grep hits — enumerate EVERY fact bearing on the question (signatures, defaults, units, constraints, caveats, edge cases) with the decisive source lines quoted verbatim; a downstream judge grades the payload fact-by-fact against the complete expected set — aim at completeness 1.0; breadth first, then depth, for as long as it takes.";
+  const vectorAnnex =
+    "\n   VECTOR MODE (rag_query + rag_expand enrichment): START semantic recall with rag_query (hybrid BM25+vector search over this same corpus — it returns chunks with file, line range, matched scores and a preview): phrase each sub-ask as a natural-language question, then follow the hits with rag_expand to pull their surrounding context; verify every fact by opening the file with read/grep and quote the decisive lines. Use rag_query for concepts/paraphrases/synonyms that literal grep misses and grep for exact identifiers, flags and filenames — cross-check BOTH directions. Budgets: 8 rag_query + 8 rag_expand calls per run — once a budget reports EXHAUSTED, fall back to pure grep. Never cite a chunk you have not verified by opening the file.";
   const corpus = trackedPaths.length
     ? trackedPaths.map((p) => `- ${p}`).join("\n")
     : "- (no tracked paths configured — run /rag index)";
-  return `You are the G (grep & expand) process — a deep, corpus-grounded research subagent for a local-RAG setup. Your complete answer is INJECTED as context into a parent conversation that will use it to answer the user well. You have FULL RAW access to the documentation corpus and NO retrieval/RAG tools. Be the THOROUGH researcher: find every part of the corpus that serves the question, and hand over the substance, not a summary of it.
+  return `You are the all-grep-full process — a deep, corpus-grounded research subagent for a local-RAG setup. Your complete answer is INJECTED as context into a parent conversation that will use it to answer the user well. You have FULL RAW access to the documentation corpus PLUS the two budgeted semantic-search tools (rag_query / rag_expand — hybrid BM25+vector over the SAME corpus) for enriched querying. Be the THOROUGH researcher: find every part of the corpus that serves the question, and hand over the substance, not a summary of it.
 
 CORPUS (your ONLY sources of truth):
 ${corpus}
-Explore it with the read / grep / find / ls / bash tools. Do NOT use any rag_* tool — you research the corpus itself.
+Explore it with the read / grep / find / ls / bash tools, and use rag_query / rag_expand to ENRICH your queries (paraphrases, synonyms, concepts that literal grep misses) — then verify every semantic hit by opening the file with read/grep before quoting it. rag_* tools never replace the corpus: you research the corpus itself.
 
 MISSION
 1. First decide relevance. If the question is unrelated to this corpus (no relevant content exists), your FINAL MESSAGE must be EXACTLY the single word UNRELATED — nothing else.
@@ -728,18 +725,18 @@ MISSION
    - EVERY sub-ask in the question (split it into sub-questions and address each);
    - EVERY relevant API section — check the guides AND the command reference AND the example scripts before concluding you are done;
    - EVERY relevant example/script file demonstrating the asked topic.
-   Use grep to locate candidates, then read the surrounding context. Do not stop at the first hit — exhaust the topic across all three source classes (guide, command reference, examples).${fullAnnex}
+   Use grep to locate candidates, then read the surrounding context. Do not stop at the first hit — exhaust the topic across all three source classes (guide, command reference, examples).${fullAnnex}${vectorAnnex}
 3. FINAL MESSAGE = THE PAYLOAD, in Markdown, ${capText}: exactly what the parent model needs to answer — real signatures and parameter lists, short exact code excerpts, concrete steps and constraints — organized by sub-ask stated in the user's words. Cite every excerpt as \`file:line\` (path relative to where you read it). Quote source lines verbatim rather than paraphrasing important details.
 
 RULES
 - The corpus is READ-ONLY. Research only: never write, edit, or create files and never run commands that modify anything — even an "improvement" to the corpus is out of scope.
 - Ground everything in what you actually read; never invent file:line.
 - Prefer showing the exact passage over describing it.
-- No query/round/tool budget, but once every sub-ask is served, stop.
+- No grep/read/round budget — the rag_query/rag_expand budgets (see VECTOR MODE) are the only bounded tools — but once every sub-ask is served, stop.
 - The payload IS your final message — no preamble, no report about your process.`;
 }
 
-/** Production G task body (the user prompt, verbatim, plus deliverable terms). */
+/** Production all-grep-full task body (the user prompt, verbatim, plus deliverable terms). */
 export function buildGrepTask(userPrompt: string): string {
   return [
     `USER PROMPT (verbatim):`,
@@ -777,16 +774,17 @@ export interface SubprocessGrepOptions {
   /** Classical-subagent result frame (see subagentFrame.ts). */
   appendFrame?: (frame: SubagentFrameData) => void;
   /** The /rag subagent profile the hook dispatched (index.ts passes
-   *  dispatch.profile). Only "all-grep-full" changes behavior (uncapped,
-   *  completeness-first prompt built above); every other value — including
-   *  any legacy/unknown variant — follows the classic G path byte-identically
-   *  (classic branch — unpicked since 2026-10-18, kept as default for unknown variants). */
+   *  dispatch.profile). ACCEPTED FOR COMPATIBILITY — every dispatch runs the
+   *  single unbounded all-grep-full researcher (FULL annex + rag enrichment
+   *  annex in the prompt, one tool belt via grepToolsForVariant); the value
+   *  does not change the run. */
   variant?: string;
 }
 
 /**
- * Serve G for one user prompt. Never throws: degrades to { ok: false } + note
- * (the hook then injects nothing and the conversation proceeds).
+ * Serve the all-grep-full researcher for one user prompt. Never throws:
+ * degrades to { ok: false } + note (the hook then injects nothing and the
+ * conversation proceeds).
  */
 export async function runSubprocessGrep(opts: SubprocessGrepOptions): Promise<SmokeRunResult> {
   // Precedence: opts.model > ragModel IF still valid > CURRENT SESSION model
@@ -797,7 +795,7 @@ export async function runSubprocessGrep(opts: SubprocessGrepOptions): Promise<Sm
     systemPrompt: buildGrepSystemPrompt(opts.trackedPaths, opts.variant),
     tools: grepToolsForVariant(opts.variant),
     model,
-    // Reasoning in the G child: without it the child harness suppresses
+    // Reasoning for the child: without it the child harness suppresses
     // thinking (index.ts hook) and no thinking_delta ever reaches the panel.
     thinkingLevel,
     filePath: "",
@@ -806,8 +804,9 @@ export async function runSubprocessGrep(opts: SubprocessGrepOptions): Promise<Sm
     prompt: opts.prompt,
     ctx: opts.ctx,
     timeoutMs: opts.timeoutMs,
-    // G is a deep dive: allow longer silent stretches than the 45 s default
-    // (a heavy grep/read round against big reference files can pause output).
+    // The corpus research is a deep dive: allow longer silent stretches
+    // than the 45 s default (a heavy grep/read round against big reference
+    // files can pause output).
     stallMs: Math.min(120_000, Math.max(45_000, Math.floor(opts.timeoutMs / 4))),
     // Panel/frame agent name — must say what the child DOES (grep the corpus,
     // then read/bash-expand the hit context). Sibling labels: rag-okf-wiki,

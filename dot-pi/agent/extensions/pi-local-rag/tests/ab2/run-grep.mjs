@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * run-grep.mjs — METHOD G (grep & expand, the process formerly codenamed D),
- * the completeness reference (goal v3). One-shot, cached,
+ * run-grep.mjs — the all-grep-full research method,
+ * the completeness reference. One-shot, cached,
  * never re-run. Builds tests/ab2/reference-D/<id>/{answer.md, facts.json, meta.json}
  * for the 12-question suite.
  *
@@ -97,10 +97,10 @@ const runIds = idArgs.length ? idArgs : orderedIds;
 
 mkdirSync(REF_DIR, { recursive: true });
 
-// ── G system prompts (corpus-generic: trackedPaths injected, not hardcoded) ──
+// ── system prompts (corpus-generic: trackedPaths injected, not hardcoded) ──
 function freshSystemPrompt() {
   const corpus = TRACKED.map((p) => `- ${p}`).join("\n");
-  return `You are METHOD G (grep & expand) — the completeness reference for a local-RAG evaluation. You have FULL RAW access to a documentation corpus and NO retrieval/RAG tools. Be the THOROUGH, exhaustive researcher: identify every fact in the corpus that supports the question, then answer it completely.
+  return `You are the all-grep-full research method — the completeness reference for a local-RAG evaluation. You have FULL RAW access to a documentation corpus and NO retrieval/RAG tools. Be the THOROUGH, exhaustive researcher: identify every fact in the corpus that supports the question, then answer it completely.
 
 CORPUS (your ONLY sources of truth). Research is confined to these tracked paths:
 ${corpus}
@@ -464,7 +464,7 @@ function reportTable(perId) {
 
 function writeReport(perId, totals) {
   const lines = [
-    "# METHOD G (grep & expand) — completeness reference (goal v3) — report",
+    "# all-grep-full — completeness reference — report",
     "",
     `- generated: ${new Date().toISOString()}`,
     `- model: ${MODEL}`,
@@ -487,7 +487,7 @@ function writeReport(perId, totals) {
 }
 
 // ── main ─────────────────────────────────────────────────────────────────────
-console.log(`[run-grep] METHOD G build — model=${MODEL} corpus=${TRACKED.length} path(s); ids=${runIds.join(",")}`);
+console.log(`[run-grep] all-grep-full build — model=${MODEL} corpus=${TRACKED.length} path(s); ids=${runIds.join(",")}`);
 const perId = [];
 const tStart = Date.now();
 
@@ -554,7 +554,7 @@ const globalMeta = {
   generatedAt: new Date().toISOString(),
   model: MODEL,
   corpus: TRACKED,
-  method: "G (grep & expand) — completeness reference (goal v3)",
+  method: "all-grep-full — completeness reference",
   hangCapMs: HANG_CAP_MS, capHitMs: CAP_HIT_MS,
   total: totals,
   ids: globalPerId,

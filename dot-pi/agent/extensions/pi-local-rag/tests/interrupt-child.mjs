@@ -31,7 +31,7 @@ try {
       onEmbed: (done, total) => console.log(`EMBED-GROUP ${done} ${total}`),
     },
   });
-  console.log("BUILD-DONE indexed=" + r.indexed + " copied=" + r.copied);
+  console.log("BUILD-DONE indexed=" + r.indexed + " pruned=" + r.pruned);
 } catch (err) {
   console.log("BUILD-ERROR " + String(err.message || err).slice(0, 120));
 }

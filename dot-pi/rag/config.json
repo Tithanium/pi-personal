@@ -10,15 +10,26 @@
   "trackedPaths": [
     "C:\\Users\\connessn\\Datas\\02_RECHERCHE\\00_Biblio\\Doc_tech_fedoo",
     "C:\\Users\\connessn\\Datas\\02_RECHERCHE\\00_Biblio\\Doc_tech_ANSYS",
-    "C:\\Users\\connessn\\AppData\\Local\\Temp\\p3-f666229e\\p3-canary.md"
+    "C:\\Users\\connessn\\Datas\\02_RECHERCHE\\00_Biblio\\Doc_AI_GNN_applications",
+    "C:\\Users\\connessn\\.pi\\rag\\mirror_html"
   ],
   "excludePatterns": [
     "okf/*"
   ],
+  "mirrorSources": [
+    "https://3mah.github.io/fedoo-docs/stable/",
+    "https://3mah.github.io/simcoon-docs/"
+  ],
+  "mirrorDumpFolder": "C:\\Users\\connessn\\.pi\\rag\\mirror_html",
+  "mirrorDepth": 2,
+  "mirrorMaxPages": 3000,
+  "mirrorDelayMs": 300,
+  "mirrorRevalidatePerRun": 0,
   "ragSubagentHookBlocking": true,
-  "ragSubagentHookTimeoutMs": 900000,
-  "ragSubprocess": "D",
-  "ragThinkingLevel": "off",
+  "ragSubagentHookTimeoutMs": 1800000,
+  "ragSubprocess": "all-grep-full",
+  "ragThinkingLevel": "high",
   "ragModel": "alan/mimo-v26-flash-mopd",
-  "ragProfile": "okf-inline"
+  "ragProfile": "okf-agent",
+  "ragOkfCreation": true
 }

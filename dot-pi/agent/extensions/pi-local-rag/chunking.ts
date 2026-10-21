@@ -1,10 +1,10 @@
-import { existsSync, readFileSync, readdirSync, statSync, mkdtempSync, rmSync, writeFileSync, promises as fsPromises } from "node:fs";
-import { extname, basename, join, relative } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync, mkdtempSync, rmSync, writeFileSync, openSync, closeSync, readSync, promises as fsPromises } from "node:fs";
+import { extname, basename, join, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import ignore from "ignore";
-import { BINARY_DOC_EXTS, DAT_MAX_BYTES, BINARY_DOC_MAX_BYTES, SKIP_DIRS } from "./constants.ts";
+import { BINARY_DOC_EXTS, DAT_MAX_BYTES, BINARY_DOC_MAX_BYTES, TEXT_MAX_BYTES, TEXT_NUL_SNIFF_BYTES, SKIP_DIRS } from "./constants.ts";
 import { loadConfig, resolveExtensions, type RagConfig } from "./config.ts";
 import { ragEcho, ragTuiActive, ragQuiet } from "./ragTerminal.ts";
 
@@ -28,6 +28,71 @@ export function sha256(data: string): string {
  */
 export function normalizePath(p: string): string {
   return p.replace(/\\/g, "/");
+}
+
+// ─── Phase A binary-file guard ───────────────────────────────────────────────
+// Guards ONLY the allowed-TEXT-ext branch of `acceptable` (both walkers share
+// the one module-level predicate below): BINARY_DOC_EXTS files (.docx — read
+// through extraction libraries) are legitimately binary and must NEVER be
+// NUL-sniffed or text-size-capped. Motivating bug: the 271,581,184-byte ANSYS
+// result file `.../td-27/Hot_Rolling_Model.rst` (reStructuredText-extension
+// collision) was decoded as UTF-8 into 10,568 garbage chunks (~402 MB).
+
+/** Paths already reported by warnSkippedBinary — exactly ONE warning line per distinct path. */
+const _warnedSkipped = new Set<string>();
+
+/**
+ * One deduped warning per distinct rejected path, format pinned by the
+ * Phase-A contract: `RAG skipped binary-looking file <absolute path> (<reason>)`.
+ * Routed through ragEcho so an interactive TUI never gets raw stderr.
+ */
+function warnSkippedBinary(fp: string, reason: string): void {
+  const abs = normalizePath(resolve(fp));
+  if (_warnedSkipped.has(abs)) return;
+  _warnedSkipped.add(abs);
+  ragEcho(undefined, `RAG skipped binary-looking file ${abs} (${reason})`, "warning");
+}
+
+/**
+ * True when a NUL byte occurs in the first TEXT_NUL_SNIFF_BYTES bytes — a
+ * cheap binary fingerprint (one open + one small header read, nothing cached
+ * across calls). A failed open/read must NOT reject: returning false falls
+ * back to the pre-guard behavior (the file is accepted as before).
+ */
+function textHeadContainsNul(fp: string): boolean {
+  let fd: number | undefined;
+  try {
+    fd = openSync(fp, "r");
+    const buf = Buffer.alloc(TEXT_NUL_SNIFF_BYTES);
+    const n = readSync(fd, buf, 0, TEXT_NUL_SNIFF_BYTES, 0);
+    // subarray(0, n): bytes past the read length are alloc-padding (zeros)
+    // and must never count as a NUL hit.
+    return buf.subarray(0, n).includes(0);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) { try { closeSync(fd); } catch {} }
+  }
+}
+
+/**
+ * THE shared acceptance predicate of the sync and async walkers (exported for
+ * tests/test-build.mjs T8). Order of checks:
+ *   allowed text ext → .dat keeps its own small data-file cap (unchanged);
+ *     other text exts → TEXT_MAX_BYTES cap + 8 KB NUL sniff (Phase A guard);
+ *   BINARY_DOC_EXTS (.docx) → BINARY_DOC_MAX_BYTES only — never sniffed;
+ *   anything else → rejected (extension not allowed).
+ */
+export function acceptable(fp: string, size: number, allowed: ReadonlySet<string>): boolean {
+  const ext = extname(fp).toLowerCase();
+  if (allowed.has(ext)) {
+    if (ext === ".dat") return size < DAT_MAX_BYTES;
+    if (size > TEXT_MAX_BYTES) { warnSkippedBinary(fp, `size ${size} > limit ${TEXT_MAX_BYTES}`); return false; }
+    if (textHeadContainsNul(fp)) { warnSkippedBinary(fp, "NUL byte in first 8 KB"); return false; }
+    return true;
+  }
+  if (BINARY_DOC_EXTS.has(ext)) return size < BINARY_DOC_MAX_BYTES;
+  return false;
 }
 
 export function chunkText(text: string, maxLines = 50): { content: string; lineStart: number; lineEnd: number }[] {
@@ -58,16 +123,6 @@ export function collectFiles(
   const files: string[] = [];
   const root = dirPath;
 
-  function acceptable(fp: string, size: number): boolean {
-    const ext = extname(fp).toLowerCase();
-    if (allowed.has(ext)) {
-      if (ext === ".dat") return size < DAT_MAX_BYTES;
-      return true;
-    }
-    if (BINARY_DOC_EXTS.has(ext)) return size < BINARY_DOC_MAX_BYTES;
-    return false;
-  }
-
   function isExcluded(absPath: string): boolean {
     if (!ig) return false;
     const rel = relative(root, absPath);
@@ -78,7 +133,7 @@ export function collectFiles(
   try {
     const stat = statSync(dirPath);
     if (stat.isFile()) {
-      if (!acceptable(dirPath, stat.size)) return [];
+      if (!acceptable(dirPath, stat.size, allowed)) return [];
       if (ig && ig.ignores(basename(dirPath))) return [];
       return [dirPath];
     }
@@ -97,7 +152,7 @@ export function collectFiles(
           if (!allowed.has(ext) && !BINARY_DOC_EXTS.has(ext)) continue;
           if (isExcluded(fp)) continue;
           try {
-            if (acceptable(fp, statSync(fp).size)) files.push(fp);
+            if (acceptable(fp, statSync(fp).size, allowed)) files.push(fp);
           } catch {}
         }
       }
@@ -133,16 +188,6 @@ export async function collectFilesAsync(
   const files: string[] = [];
   const root = dirPath;
 
-  function acceptable(fp: string, size: number): boolean {
-    const ext = extname(fp).toLowerCase();
-    if (allowed.has(ext)) {
-      if (ext === ".dat") return size < DAT_MAX_BYTES;
-      return true;
-    }
-    if (BINARY_DOC_EXTS.has(ext)) return size < BINARY_DOC_MAX_BYTES;
-    return false;
-  }
-
   function isExcluded(absPath: string): boolean {
     if (!ig) return false;
     const rel = relative(root, absPath);
@@ -153,7 +198,7 @@ export async function collectFilesAsync(
   try {
     const st = await fsPromises.stat(dirPath);
     if (st.isFile()) {
-      if (!acceptable(dirPath, st.size)) return [];
+      if (!acceptable(dirPath, st.size, allowed)) return [];
       if (ig && ig.ignores(basename(dirPath))) return [];
       return [dirPath];
     }
@@ -176,7 +221,7 @@ export async function collectFilesAsync(
         if (isExcluded(fp)) continue;
         try {
           const st = await fsPromises.stat(fp);
-          if (acceptable(fp, st.size)) files.push(fp);
+          if (acceptable(fp, st.size, allowed)) files.push(fp);
         } catch {}
       }
     }

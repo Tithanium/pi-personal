@@ -47,24 +47,31 @@ export async function indexFiles(
   progress?: ProgressCallbacks,
   _db?: Database.Database,
   force?: boolean,
-): Promise<{ indexed: number; chunks: number; skipped: number; durationMs: number }> {
+  deletePaths?: string[],
+): Promise<{ indexed: number; chunks: number; skipped: number; durationMs: number; pruned: number }> {
   const hadCallbacks = !!progress;
   if (hadCallbacks) _suppressStderr = true;
   // Stable path identity (forward slashes) — matches the one-time
   // backslash-to-slash migration applied when the database is opened.
   paths = paths.map(normalizePath);
+  // Prune set — applied inside the same Phase-3 transaction as the inserts.
+  const prune = (deletePaths ?? []).map(normalizePath);
   const database = _db ?? openDb();
   const startMs = Date.now();
   const total = paths.length;
 
   try {
-    if (total === 0) {
-      return { indexed: 0, chunks: 0, skipped: 0, durationMs: Date.now() - startMs };
+    if (total === 0 && prune.length === 0) {
+      return { indexed: 0, chunks: 0, skipped: 0, durationMs: Date.now() - startMs, pruned: 0 };
     }
+    // total === 0 with a non-empty prune set = prune-only run: the read and
+    // embed phases below degenerate to no-ops, but the Phase-3 transaction
+    // still executes so the pruning lands.
 
     const getFileStmt = database.prepare("SELECT hash, embedded FROM files WHERE path = ?");
     const delChunks = database.prepare("DELETE FROM chunks WHERE file_path = ?");
     const delVec = database.prepare("DELETE FROM chunks_vec WHERE rowid IN (SELECT rowid FROM chunks WHERE file_path = ?)");
+    const delFile = database.prepare("DELETE FROM files WHERE path = ?");
 
     // Phase 1: parallel read + chunk; DB ops on main thread
     const CONCURRENCY = 32;
@@ -105,6 +112,7 @@ export async function indexFiles(
     let skipped = 0;
     let processedCount = 0;
     let nextYieldAt = 0;
+    if (total === 0) readQueueDone = true; // prune-only: never wait for readers
 
     const drainReads = () => {
       while (readQueue.length > 0) {
@@ -118,9 +126,6 @@ export async function indexFiles(
           progress?.onFile?.(processedCount, total, name, skipped);
           continue;
         }
-
-        delVec.run(r.fp);
-        delChunks.run(r.fp);
 
         const rawChunks = r.raw.map(c => ({ ...c, hash: sha256(c.content) }));
         stderrProgress(`[${processedCount}/${total}] chunked ${name} (${rawChunks.length} chunks)`);
@@ -178,7 +183,7 @@ export async function indexFiles(
     }
     await flushGroup();
 
-    // Phase 3: insert chunks + vectors into DB
+    // Phase 3: prune + delete-old-row + insert chunks/vectors — ONE transaction
     const insChunk = database.prepare(`
       INSERT INTO chunks(id, file_path, chunk_content, line_start, line_end, chunk_hash, indexed_at, tokens)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -193,8 +198,21 @@ export async function indexFiles(
     `);
 
     let chunked = 0;
+    let pruned = 0;
     const tx = database.transaction(() => {
+      // Prune the deletePaths set inside the SAME transaction as the inserts
+      // below: prune + rewrite commit (or roll back) atomically together.
+      for (const fp of prune) {
+        delVec.run(fp);
+        pruned += delChunks.run(fp).changes;
+        delFile.run(fp);
+      }
       for (const fw of toIndex) {
+        // Atomicity model of choice: one file's old rows are dropped
+        // immediately before its new rows are inserted — a file's
+        // delete + insert can never be observed half-applied.
+        delVec.run(fw.fp);
+        delChunks.run(fw.fp);
         const vectors = fw._vectors;
         for (let j = 0; j < fw.rawChunks.length; j++) {
           const c = fw.rawChunks[j];
@@ -220,7 +238,7 @@ export async function indexFiles(
     database.prepare("INSERT OR REPLACE INTO metadata(key, value) VALUES ('last_build', ?)").run(new Date().toISOString());
     database.prepare("INSERT OR REPLACE INTO metadata(key, value) VALUES ('embedding_model', ?)").run(EMBEDDING_MODEL);
 
-    return { indexed: toIndex.length, chunks: chunked, skipped, durationMs: Date.now() - startMs };
+    return { indexed: toIndex.length, chunks: chunked, skipped, durationMs: Date.now() - startMs, pruned };
   } finally {
     if (hadCallbacks) _suppressStderr = false;
   }

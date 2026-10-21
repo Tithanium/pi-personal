@@ -1,6 +1,6 @@
 /**
  * subprocessSmoke.ts — THE visible classical-subagent runner for the hook.
- * Shared by the SMOKE validation path and the production grep & expand subprocess
+ * Shared by the SMOKE validation path and the production all-grep-full subprocess
  * (subprocessGrep.ts). Presentation is DELEGATED to subagentRender.ts — the
  * faithful port of the session's registered `subagent` tool renderer — so the
  * hook-spawned subagent looks exactly like an LLM-invoked one:
@@ -147,19 +147,20 @@ export interface VisibleSubagentOpts {
   /** Panel/task label — shown as `subagent <label> [user]`. */
   label: string;
   /**
-   * Optional one-line call-header suffix appended after `[scope]` — the G
-   * path reports `model · thinking <level>` (kept to ONE line; renderCallFrame).
+   * Optional one-line call-header suffix appended after `[scope]` — the
+   * all-grep-full path reports `model · thinking <level>` (kept to ONE line;
+   * renderCallFrame).
    */
   meta?: string;
   /** Child definition: system prompt + tool allowlist + model. */
   agent: RagQueryAgent;
   /** Positional task body given to the child. */
   taskBody: string;
-  /** Silence watchdog override (default 45 s — G runs with a longer one). */
+  /** Silence watchdog override (default 45 s — the corpus research runs with a longer one). */
   stallMs?: number;
   /**
-   * Complete payloads that still mean "inject NOTHING" (e.g. G's exact
-   * UNRELATED answer for an off-corpus prompt — the empty-payload edge).
+   * Complete payloads that still mean "inject NOTHING" (e.g. the researcher's
+   * exact UNRELATED answer for an off-corpus prompt — the empty-payload edge).
    */
   isVoidPayload?: (finalText: string) => boolean;
   /**
@@ -262,8 +263,8 @@ export async function runVisibleSubagent(opts: VisibleSubagentOpts): Promise<Smo
   // widget factory INSIDE ctx.ui.setWidget (interactive-mode.js ~1870
   // `component = content(this.ui, theme)`) — a throw propagates back into
   // render(); swallowing it leaves the widget FROZEN on its last snapshot for
-  // the whole run (the G-path defect: detached theme.fg → real-Theme
-  // `tokenAnsi` TypeError). Log ONE line per distinct failure, tagged for
+  // the whole run (a detached theme.fg → real-Theme `tokenAnsi`
+  // TypeError). Log ONE line per distinct failure, tagged for
   // grep-ability, and render an error line instead of a frozen frame.
   let lastRenderError = "";
   const reportRenderError = (where: string, err: unknown): void => {
@@ -553,8 +554,8 @@ export async function runVisibleSubagent(opts: VisibleSubagentOpts): Promise<Smo
     }
 
     const finalText = (run.finalText ?? "").trim();
-    // Complete-but-void payload (G's UNRELATED edge): ✓ on the panel, hook
-    // injects nothing.
+    // Complete-but-void payload (the researcher's UNRELATED edge): ✓ on the
+    // panel, hook injects nothing.
     if (run.ok && finalText && opts.isVoidPayload?.(finalText)) {
       finalize(run, false);
       finalNote = "unrelated to the corpus — nothing to inject (payload edge)";
@@ -640,7 +641,7 @@ export async function runVisibleSubagent(opts: VisibleSubagentOpts): Promise<Smo
 }
 
 /**
- * SMOKE wrapper (in-service validation path, ragSubprocess "S"): the
+ * SMOKE wrapper (in-service validation path, ragSubprocess "smoke"): the
  * no-tools instant-answer agent behind the shared visible runner.
  */
 export async function runSmokeSubagent(opts: {
@@ -670,14 +671,45 @@ export async function runSmokeSubagent(opts: {
  * extensions/subagent/index.ts). Difference: the in-progress reasoning/output
  * is kept as a GROWING transient message entry fed to the classical renderer
  * — never truncated to the widget's private 2400-char tails and never
- * discarded until its message completes (the widget tails stay widget-local
- * until P2 rewires the widget onto this seam).
+ * discarded until its message completes (the widget tails stay widget-local).
  *
  * Rendering is fully delegated to the classical port (subagentRender.ts):
  *   running = renderCallFrame header + growing renderResultFrame body +
  *             spinner/escape pending row (the widget line);
  *   final   = renderResultFrame only (✓/✗ header — no pending row).
  */
+/** Head-preserving mirror trim.
+ *
+ *  The frame mirror is bounded (an unbounded message array would grow
+ *  forever), so overflow drops WHOLE message groups oldest-first while the
+ *  LEADING `system` + first `user` messages (the child's TASK) are ALWAYS
+ *  kept — a long run's stored mirror must still answer "what was this child
+ *  asked to do?".
+ *
+ *  Contract: only whole groups after the head are dropped (an assistant row
+ *  takes its toolResults with it), oldest first, so the mirror never keeps
+ *  an orphan call/result pair and the FINAL payload message always survives.
+ *  Pure mutation; no-op at/below `max`. */
+export function trimMirrorHead(messages: { role?: string }[], max = 400): void {
+  if (messages.length <= max) return;
+  let head = 0;
+  while (head < messages.length && (messages[head].role === "system" || messages[head].role === "user")) head++;
+  let over = messages.length - max;
+  let i = head;
+  while (over > 0 && i < messages.length) {
+    if (messages[i].role === "assistant") {
+      let j = i + 1;
+      while (j < messages.length && messages[j].role !== "assistant") j++;
+      over -= j - i;
+      i = j;
+    } else {
+      over -= 1;
+      i += 1; // orphan non-assistant row after the head — trim it one by one
+    }
+  }
+  if (i > head) messages.splice(head, i - head);
+}
+
 export function createLiveDisplay(opts: { label: string; task: string; meta?: string }): {
   onEvent(ev: unknown): void;
   lines(expanded: boolean, theme: FgTheme, width?: number): string[];
@@ -722,7 +754,7 @@ export function createLiveDisplay(opts: { label: string; task: string; meta?: st
           liveText = "";
           liveThinking = "";
           if (single.messages.length > 400)
-            single.messages.splice(0, single.messages.length - 400);
+            trimMirrorHead(single.messages);
         }
       }
       if (event.type === "tool_result_end" && event.message) {

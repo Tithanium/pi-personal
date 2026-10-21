@@ -90,7 +90,7 @@ const payload = [
   "",
   citeLines,
   "",
-  "Observation: the grep & expand arm hands its payload to a detached writer child",
+  "Observation: the all-grep-full arm hands its payload to a detached writer child",
   "that must never delay the parent turn; every gate check is a pure function of",
   "(profile, ok, payload) plus the best-effort ledger read in the store dir.",
   "Detail filler to push the byte length clearly past the floor: ".repeat(30),

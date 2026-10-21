@@ -5,9 +5,9 @@
  * The Okf-family profiles — `okf-wiki` (scored wiki funnel) and `okf-agent`
  * (the ROUTER: the wiki funnel FIRST on a matched plan, the grep-all-rag
  * probe + relay as its second option) — both dispatched here by
- * effectiveSubprocess in config.ts (OKF_VARIANT_PROFILES). Unlike G (which
- * researches the indexed corpus), these children draw ONLY from the OKF
- * knowledge bundles — the
+ * effectiveSubprocess in config.ts (OKF_VARIANT_PROFILES). Unlike the
+ * all-grep-full researcher (which researches the indexed corpus), these
+ * children draw ONLY from the OKF knowledge bundles — the
  * `okf/` directories under config.trackedPaths. The bundles are EXCLUDED from
  * the vector index by design (`excludePatterns: ["okf/*"]`, enforced at index
  * time in chunking.ts), so no rag_* tool can ever serve them: raw
@@ -27,17 +27,19 @@
  *   CHILD (reads everything else): index.md map → frontmatter shortlist →
  *   targeted grep → curated synthesis with file:line cites.
  *
- * Edges (D3, STRICT — no fallthrough to G or any other resource):
+ * Edges (D3, STRICT — no fallthrough to the corpus researcher or any other
+ * resource):
  *   - NO bundle under trackedPaths / dominant affinity < OKF_MIN_AFFINITY
  *     → degraded { ok: false } result, nothing spawned, nothing injected;
  *   - the child answering exactly "UNRELATED" → isOkfUnrelated void predicate
  *     (shared runner shows ✓ + outcome "void", the hook injects nothing —
- *     the `if (sub === "S" || sub === "G" || okfOnly)` kill-switch in index.ts
- *     then returns before the legacy inline path).
+ *     the `if (sub === "smoke" || sub === "all-grep-full" ||
+ *     effective === "Okf")` kill-switch in index.ts then returns before the
+ *     stale-index detection).
  *
  * Runtime shape mirrors runSubprocessGrep: shared visible runner
  * (subprocessSmoke.ts → panel + escape gate), resolveGrepModel model precedence,
- * config thinking level, payload = the child's FINAL MESSAGE (≤ 10 KB,
+ * config thinking level, payload = the child's FINAL MESSAGE (uncapped;
  * freshness header as its first line), timeout = config.ragSubagentHookTimeoutMs.
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -55,8 +57,8 @@ import { startDetachedOkfCreation } from "./okfCreation.ts";
 /** Raw, read-only tool allowlist for the Okf child ONLY:
  *  the deterministic funnel (index.md → frontmatter → targeted grep) never
  *  needs `bash`, and a mutating capability held behind prose-only prohibition
- *  is the wrong default for a strict read-only child. G keeps its own
- *  GREP_TOOLS (`…, bash`) unchanged. ONE source shared by
+ *  is the wrong default for a strict read-only child. The corpus researcher
+ *  keeps its own GREP_TOOLS (`…, bash`). ONE source shared by
  *  agents/okf-wiki-rag.md frontmatter, the runtime `--tools` argv
  *  (spawnRagSubagent: agent.tools → args) and the tests. */
 export const OKF_TOOLS: string[] = ["read", "grep", "find", "ls"];
@@ -65,7 +67,8 @@ export const OKF_TOOLS: string[] = ["read", "grep", "find", "ls"];
  *  SEPARATE array (never the OKF_TOOLS reference): the probe still runs on
  *  raw read/grep/find/ls, but the fallback branch needs the pi-local-rag
  *  extension's `subagent` tool to launch the grep-all-rag researcher
- *  (agents/grep-all-rag.md frontmatter mirrors this list). Extensions
+ *  (agents/grep-all-rag.md frontmatter = the raw list PLUS the two
+ *  rag enrichment tools). Extensions
  *  auto-load in `-p` children, so `subagent` resolves when allowlisted. */
 export const OKF_AGENT_TOOLS: string[] = ["read", "grep", "find", "ls", "subagent"];
 
@@ -82,11 +85,10 @@ export function isOkfUnrelated(text: string): boolean {
   return OKF_UNRELATED.test(text.trim());
 }
 
-// ─── injected options (APPEND-ONLY, 2026-10-17) — the variant registry ─────
+// ─── injected options (APPEND-ONLY) — the variant registry ─────
 //
-// The `/rag subagent` picker is append-only: after the 2026-10-18
-// consolidation the surviving Okf-family profiles are "okf-wiki" and
-// "okf-agent" (the okf-only / okf-inline rows are gone) — Okf-FAMILY VARIANTS
+// The `/rag subagent` picker is append-only: the Okf-family profiles are
+// "okf-wiki" and "okf-agent" — Okf-FAMILY VARIANTS
 // (config.ts OKF_VARIANT_PROFILES → effective "Okf" → this module). One
 // registry row drives every per-variant difference: tools, payload cap and
 // panel label; the system prompt is selected inside runSubprocessOkfOnly so
@@ -108,13 +110,13 @@ export interface OkfVariantSpec {
 }
 
 export const OKF_VARIANTS: Record<OkfVariantProfile, OkfVariantSpec> = {
-  // Fair-comparison pass 2026-10-18: EVERY row payloadMaxBytes = 0 (UNCAPPED) —
-  // a per-method cap biases the cross-method benchmark (user decision). The
+  // EVERY row payloadMaxBytes = 0 (UNCAPPED) — a per-method cap biases the
+  // cross-method benchmark. The
   // cap machinery stays for any future need; 0 skips the call (guard below).
   // wiki: scored TF-IDF pre-pass + trust/conflict funnel.
   "okf-wiki": { profile: "okf-wiki", label: "rag-okf-wiki", tools: OKF_TOOLS, payloadMaxBytes: 0 },
   // okf-agent: the ROUTER variant — on a matched planOkfRun it renders the
-  // SAME wiki funnel ("okf-wiki as FIRST option", user 2026-10-18); on any
+  // SAME wiki funnel ("okf-wiki as FIRST option"); on any
   // other plan kind it spawns the fallback probe + relay child
   // (buildOkfAgentFallbackSystemPrompt); payloadMaxBytes 0 = UNCAPPED (the
   // relayed grep-all-rag payload flows verbatim).
@@ -525,7 +527,7 @@ export function buildOkfTask(userPrompt: string): string {
   ].join("\n");
 }
 
-// ─── wiki funnel system prompt (okf-wiki — 2026-10-17, router-first for okf-agent too) ──
+// ─── wiki funnel system prompt (okf-wiki — router-first for okf-agent too) ──
 
 /** Shared bundle list block (DOMINANT + secondary lines) — rendered by the
  *  wiki prompt below, the profile-independent part of the envelope. */
@@ -641,7 +643,7 @@ STEP 2 — LAUNCH the corpus researcher (EXACTLY ONCE)
     >>>
     TRACKED PATHS (absolute):
 ${paths}
-    Contract: UNLIMITED greps and reads — NO round limit, NO result-count limit, NO output byte budget; search EVERYTHING under the tracked paths; relevance-filtered VERBATIM quotes organized under \`## <aspect>\` sections, every quote carrying a \`file:line\` cite (path relative to the scanned root); exactly UNRELATED if nothing fits.
+    Contract: UNLIMITED greps, reads and rag enrichment (rag_query / rag_expand, 8+8 calls — pure grep once a budget reports EXHAUSTED) — NO round limit, NO result-count limit, NO output byte budget; search EVERYTHING under the tracked paths; relevance-filtered VERBATIM quotes organized under \`## <aspect>\` sections, every quote carrying a \`file:line\` cite (path relative to the scanned root); exactly UNRELATED if nothing fits.
 - Then WAIT for its answer. Never launch a second call, for any reason.
 
 STEP 3 — RELAY (= your FINAL MESSAGE)
@@ -725,12 +727,13 @@ export async function runSubprocessOkfOnly(opts: SubprocessOkfOptions): Promise<
       note: plan.note,
     };
   }
-  // Same model/thinking precedence as G (opts.model > ragModel if valid >
-  // ctx.model > GREP_MODEL — one stderr line when a stored ragModel is skipped).
+  // Same model/thinking precedence as the corpus researcher (opts.model >
+  // ragModel if valid > ctx.model > GREP_MODEL — one stderr line when a
+  // stored ragModel is skipped).
   const model = resolveGrepModel(opts);
   const thinkingLevel = opts.thinkingLevel ?? GREP_THINKING_LEVEL;
   // Per-variant system prompt; plan/header/void edge/timeout/model precedence
-  // are SHARED across the Okf family (appended options 2026-10-17);
+  // are SHARED across the Okf family;
   // okf-agent is the router: matched plan → the WIKI funnel (okf-wiki as
   // FIRST option), any other plan kind → the fallback probe + grep-all-rag
   // relay (no freshness header).
@@ -751,7 +754,7 @@ export async function runSubprocessOkfOnly(opts: SubprocessOkfOptions): Promise<
     );
     taskBody = buildOkfTask(opts.prompt);
     if (variant.profile === "okf-wiki" || variant.profile === "okf-agent") {
-      // okf-agent (the ROUTER): "okf-wiki as FIRST option" (user, 2026-10-18) —
+      // okf-agent (the ROUTER): "okf-wiki as FIRST option" —
       // matched plan -> deterministic TF-IDF shortlist + wiki funnel; the
       // grep-all-rag fallback (buildOkfAgentFallbackSystemPrompt) stays the
       // second option.
@@ -770,7 +773,8 @@ export async function runSubprocessOkfOnly(opts: SubprocessOkfOptions): Promise<
     prompt: opts.prompt,
     ctx: opts.ctx,
     timeoutMs: opts.timeoutMs,
-    // Same silent-stretch budget as G: a grep round over 80+ bundle files can
+    // Same silent-stretch budget as the corpus research: a grep round over
+    // 80+ bundle files can
     // pause output longer than the 45 s default. EXCEPTION — okf-agent ONLY,
     // and ONLY on the FALLBACK router branch (`plan.kind !== "run"`): that
     // branch's task launches a NESTED subagent (grep-all-rag) whose call can
@@ -790,12 +794,11 @@ export async function runSubprocessOkfOnly(opts: SubprocessOkfOptions): Promise<
     appendFrame: opts.appendFrame,
   });
   // ── NON-BLOCKING okf-creation enrichment — RELAY arm ONLY (fire-and-forget) ──
-  // THIS is "the same process when only the grep-all-rag agent is used"
-  // (user, 2026-10-19): the `okf-agent` FALLBACK branch (`plan.kind !==
+  // The `okf-agent` FALLBACK branch (`plan.kind !==
   // "run"`) is the only Okf-family path whose payload is corpus research —
   // the nested grep-all-rag researcher's answer relayed verbatim — i.e. the
-  // same class of genuinely-new findings the detached writer captures after a
-  // G run in index.ts. The WIKI funnel branches (matched-plan okf-agent /
+  // same class of genuinely-new findings the detached writer captures after
+  // an all-grep-full run in index.ts. The WIKI funnel branches (matched-plan
   // okf-wiki) never call it: their payload already lives in the bundles (and
   // "okf-wiki" stays out of OKF_CREATE_PROFILES as a second line of defense).
   // Contract mirrors the index.ts call exactly: SYNCHRONOUS, NEVER awaited

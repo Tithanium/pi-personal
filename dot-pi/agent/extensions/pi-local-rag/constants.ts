@@ -28,6 +28,17 @@ export const BINARY_DOC_EXTS = new Set([".docx"]);
 
 /** Size cap for .dat files only (binary-ish data files). */
 export const DAT_MAX_BYTES = 1_000_000;
+// ── Phase A binary-file guard (allowed-TEXT-ext branch of acceptable) ──────
+// Why: the 271,581,184-byte ANSYS result file `.../Exemples_ANSYS/td-27/
+// Hot_Rolling_Model.rst` collides with the reStructuredText `.rst` extension,
+// slipped through the allowed-text-ext check, was decoded as UTF-8 and
+// produced 10,568 garbage chunks (~402 MB = 29% of the DB). 50 MB sits ~12x
+// above the largest legitimate non-.dat text file measured across all 4
+// tracked roots (Ansys_Mechanical_APDL_Command_Reference.txt = 4,185,584 B)
+// and excludes the offender by ~5.4x — no real file is lost to the cap.
+export const TEXT_MAX_BYTES = 50_000_000;
+/** Header slice sniffed for NUL bytes (binary fingerprint): one small sync read per file. */
+export const TEXT_NUL_SNIFF_BYTES = 8192;
 export const BINARY_DOC_MAX_BYTES = 100_000_000;
 
 export const SKIP_DIRS = new Set([

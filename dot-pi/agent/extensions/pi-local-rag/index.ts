@@ -7,11 +7,11 @@
  * Storage is global: the store always lives at `~/.pi/rag/` (override with
  * `$PI_RAG_DIR`). No per-cwd or project-local stores are ever created.
  *
- * Index builds are build-aside + atomic-swap (see build.ts): a new database is
- * written to a secondary file whose name does not exist yet
- * (`rag.db.build-<ts>-<rand>`); when the build succeeds the live `rag.db`
- * reference file is moved aside, the new file is renamed over it, and the old
- * reference file is deleted. The live index is therefore never half-built.
+ * Index builds update the live `rag.db` IN PLACE inside one SQLite
+ * transaction (see build.ts): chunking and embedding happen outside the
+ * transaction; prune + delete-old-row + insert-new-row commit together at the
+ * end. A crash or failure rolls the transaction back, so the previous index
+ * stays intact byte-for-byte — the live index is never half-built.
  * When the index goes stale (24h), the auto-refresh runs this build in the
  * BACKGROUND so the harness is never idle while it runs (before_agent_start
  * only detects staleness — it never waits on the build).
@@ -25,11 +25,11 @@
  * /rag clear            → clear index
  * /rag exclude <pat>    → add gitignore-style pattern (use -<pat> to remove; omit arg to list)
  * /rag on|off           → toggle auto-injection
- * /rag model [assign]   → get/set the grep & expand (G) child model (bare = POP the model list; 'session' clears)
- * /rag effort [level]   → pick/set the grep & expand (G) child thinking level (bare = POP the child model's levels)
- * (numbers = ab2 uncapped blind-judge bench (10 q, 2026-10-18); re-run `node tests/ab2/score-methods.mjs --report` to refresh)
- * /rag subagent [name]  → get/set the persistent subagent profile (okf-wiki|okf-agent|all-grep-full|grep-vector) - bench 10q: okf-wiki 78%/1.7m/65k, okf-agent 78%/99%, 1.7m/4.1m, 65k/120k, all-grep-full 99%/4.1m/120k, grep-vector 88%/2.6m/98k
- * /rag okf creation [on|off] → toggle the non-blocking okf-creation writer child (delta-only OKF bundle enrichment after G runs; default on)
+ * /rag model [assign]   → get/set the all-grep-full child model (bare = POP the model list; 'session' clears)
+ * /rag effort [level]   → pick/set the all-grep-full child thinking level (bare = POP the child model's levels)
+ * (numbers = ab2 uncapped blind-judge bench (10 q); re-run `node tests/ab2/score-methods.mjs --report` to refresh)
+ * /rag subagent [name]  → get/set the persistent subagent profile (okf-wiki|okf-agent|all-grep-full) - bench 10q: okf-wiki 78%/1.7m/65k, okf-agent 78%/99%, 1.7m/4.1m, 65k/120k, all-grep-full 99%/4.1m/120k
+ * /rag okf creation [on|off] → toggle the non-blocking okf-creation writer child (delta-only OKF bundle enrichment after all-grep-full runs; default on)
  * /rag ext list         → list active file extensions
  * /rag ext add <.ext>   → add an extra extension (e.g. .cs, .tex)
  * /rag ext remove <.ext>→ remove an extension from the active set
@@ -44,6 +44,7 @@
  *   config.ts        — RagConfig type, loadConfig / saveConfig, ext helpers
  *   index-store.ts   — Chunk / IndexMeta types, loadIndex / saveIndex (JSON)
  *   chunking.ts      — sha256, chunkText, collectFiles, extractText (txt/pdf/docx/html)
+ *   mirror.ts        — mirrorPrepStep: HTML-mirror pre-step (fetch mirrorSources → dump folder, auto-tracked)
  *   embed.ts         — getEmbedder, embed, embedBatch (ONNX via @xenova/transformers)
  *   search.ts        — cosineSimilarity, normalize, hybridSearch
  *   indexing.ts      — indexFiles (parallel Phase 1 read, sequential Phase 2 embed)
@@ -54,14 +55,14 @@ import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve, isAbsolute, extname, basename, relative, join, dirname } from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import ignore from "ignore";
 
 import { RST, B, D, GREEN, CYAN } from "./constants.ts";
 import { RAG_STATUS_KEY, RAG_BUILD_STATUS_KEY, buildRagStatusText } from "./ragFooter.ts";
 import { getRagDir, GLOBAL_RAG_DIR, configFile } from "./store.ts";
-import { loadConfig, saveConfig, normalizeExt, resolveExtensions, RAG_PROFILES, DEFAULT_RAG_PROFILE, normalizeRagProfile, resolveProfileChoice, buildProfileStatusRow, buildOkfCreationStatusRow, resolveOkfCreationChoice, effectiveFrom, buildSubprocessStatusTag, subprocessDisplayName, type RagConfig } from "./config.ts";
+import { loadConfig, saveConfig, normalizeExt, resolveExtensions, RAG_PROFILES, DEFAULT_RAG_PROFILE, normalizeRagProfile, resolveProfileChoice, buildProfileStatusRow, buildOkfCreationStatusRow, resolveOkfCreationChoice, effectiveFrom, buildSubprocessStatusTag, type RagConfig } from "./config.ts";
 import { openDb, loadIndex, getIndexStats } from "./db.ts";
 import { collectFiles, collectFromTrackedAsync, isExcludedByConfig, fileHashAsync, normalizePath } from "./chunking.ts";
 import { hybridSearch } from "./search.ts";
@@ -83,6 +84,7 @@ import {
   buildAndSwapIndex, withBuildLock, isBuildActive, buildKind, cleanupOrphanedSecondaries,
 } from "./build.ts";
 import { structuralRegion, STRUCTURAL_BLOCK_CAP } from "./structural.ts";
+import { mirrorPrepStep, revalidationPrompt, type MirrorPrepOptions } from "./mirror.ts";
 import { noteRagTerminal, ragEcho, ragQuiet, ragTuiActive } from "./ragTerminal.ts";
 
 // Re-export the public surface so existing consumers of `pi-local-rag` keep
@@ -123,34 +125,345 @@ function countEmbeddedVectors(): number {
 // ─── Extension ────────────────────────────────────────────────────────────────
 
 // ─── PDF→TXT pre-indexing hook ──────────────────────────────────────────────
+// `.pdf` is NOT in the extension allowlist: a PDF only becomes indexable via
+// the sidecar .txt that the sibling convert-pdf extension writes next to it.
+// Every build entry point (index / refresh / rebuild / background refresh /
+// rag_index) must therefore run convertPdfsForBuild|convertPdfsForConfig
+// BEFORE its file walk, or new/changed PDFs are silently lost.
+// HTML-MIRROR twin (v2 = REVALIDATION, no age criterion): the EXPLICIT
+// entry points run mirrorPrepStep before that walk — convertPdfsForConfig
+// calls it internally for refresh / rebuild (4th arg mirror=false on the
+// background path: age-triggered runs must NOT fetch — oldness of the
+// database never drives the mirror); the two DIRECT mirrorPrepStep call
+// sites (/rag index, rag_index) call it explicitly and union the dump folder
+// into their file list. NETWORK GATE: nothing is ever refetched implicitly —
+// the interactive entry points pass `revalidateConfirm(ctx)` (2-row Yes/No
+// popup, No = default) and only an explicit Yes revalidates; call sites
+// WITHOUT a confirm function (the rag_index tool, background path, tests)
+// are non-interactive → ZERO network requests, no popup (grep
+// `confirmRevalidate` for both kinds of call site). Updates happen only when
+// the server reports the
+// original file changed (conditional GET → 304 untouched / 200 → write iff
+// the content hash differs), budgeted by mirrorRevalidatePerRun (0 = all
+// known pages each explicit run). `/rag clear` is the one DB writer that
+// deliberately does NOT (fetching into a folder no build would consume
+// wastes the network — the dump persists and rides the next build).
+// grep for `mirrorPrepStep` = this contract.
 // Resolve the pdf2text.py script from the sibling convert-pdf extension.
 const _EXT_DIR = fileURLToPath(new URL(".", import.meta.url));
 const _PDF2TEXT = resolve(_EXT_DIR, "..", "convert-pdf", "pdf2text.py");
+const _PDF_TIMEOUT_MS = 600_000; // 10 min cap per root — enforced by execFile
+const _PDF_MAX_BUFFER = 16 * 1024 * 1024; // 16 MB: buffer a whole pdf2text report
+
+// notify() contract for every conversion call site — assignment-compatible
+// with ctx.ui.notify(msg, level).
+type PdfNotify = (msg: string, level?: "info" | "warning" | "error") => void;
+
+/** Failure-context fragment shared by EVERY failure message: the exact command
+ *  attempted, the resolved script path, whether that script exists, and the
+ *  cwd the command runs under. */
+function pdfDiagContext(command: string): string {
+  return `command: ${command}; script: ${_PDF2TEXT}; exists: ${existsSync(_PDF2TEXT)}; cwd: ${process.cwd()}`;
+}
+
+/** Diagnostic tail: the last `n` non-empty lines of merged stdout+stderr,
+ *  " | "-joined. Surfaces pdf2text's DONE summary AND its ERROR: lines — the
+ *  old last-line-only tail showed neither. */
+function pdfOutputTail(output: string, n = 8): string {
+  return output.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-n).join(" | ");
+}
+
+// PDF_PARSE_REGION_BEGIN — pure, import-free on purpose: the runtime smoke
+// test extracts this region verbatim from index.ts and runs it standalone.
+/** What ONE pdf2text.py run reported (parsed from its combined output). */
+type Pdf2TextSummary = {
+  noPdfs: boolean;        // `no .pdf files found - nothing to do.` / `found : 0 …`
+  found: number | null;   // `found : N PDF file(s) …`
+  converted: number | null;
+  skipped: number | null;
+  failed: number | null;  // DONE/ABORTED `Z failed`
+  summary: string | null; // the verbatim DONE/ABORTED line
+  failedFiles: string[];  // rel paths from the `converting <rel> …` line before each ERROR:
+};
+
+function parsePdf2TextOutput(output: string): Pdf2TextSummary {
+  const lines = output.split(/\r?\n/);
+  const failedFiles: string[] = [];
+  let lastConverting: string | null = null;
+  let found: number | null = null;
+  let converted: number | null = null;
+  let skipped: number | null = null;
+  let failed: number | null = null;
+  let summary: string | null = null;
+  for (const line of lines) {
+    // `[   1/  12] converting      sub/a.pdf ...` — on success the line
+    // continues (`… 3 pages -> 1,234 chars …`), on failure pdf2text prints
+    // the ERROR: line on the NEXT line. Remember the rel path either way.
+    const conv = /\bconverting\s+(.*?\.pdf)\s*\.\.\./i.exec(line);
+    if (conv) lastConverting = conv[1].trim();
+    if (/^\s*ERROR:/.test(line)) {
+      failedFiles.push(lastConverting ?? "(unknown file)");
+      continue;
+    }
+    const f = /found\s*:\s*(\d+)\s*PDF file/i.exec(line);
+    if (f) found = Number(f[1]);
+    const s = /(DONE|ABORTED)\s*:\s*(\d+) converted,\s*(\d+) skipped,\s*(\d+) failed\s+\(of\s+(\d+)\s+found/.exec(line);
+    if (s) {
+      converted = Number(s[2]);
+      skipped = Number(s[3]);
+      failed = Number(s[4]);
+      summary = line.trim();
+      if (found === null) found = Number(s[5]);
+    }
+  }
+  return {
+    noPdfs: /no \.pdf files found/i.test(output) || found === 0,
+    found,
+    converted,
+    skipped,
+    failed,
+    summary,
+    failedFiles,
+  };
+}
+// PDF_PARSE_REGION_END
+
+/** Result of one pdf2text.py run — execFile callback errors become DATA, so
+ *  every failure mode (ENOENT / timeout-kill / non-zero exit) is inspectable. */
+type PdfRunOutcome = {
+  exitCode: number | null; // numeric exit code (null = never exited cleanly)
+  signal: string | null;   // kill signal (a timeout kill reports SIGTERM)
+  killed: boolean;         // timeout-cap or external kill
+  enoent: boolean;         // spawn failed: `python` is not on PATH
+  // Diagnostics exitCode CANNOT carry: the string form of a NON-numeric
+  // err.code ('ERR_CHILD_PROCESS_STDIO_MAXBUFFER', 'EACCES', …) and the first
+  // ~200 chars of err.message (whitespace-collapsed). Both null when there is
+  // genuinely nothing to report — without these the exitCode===null warning
+  // could not say WHY the run produced no status code.
+  errorCode: string | null;   // non-numeric err.code as text (numbers → null, they ARE exitCode)
+  errorMessage: string | null; // err.message, collapsed + capped at 200 chars
+  stdout: string;
+  stderr: string;
+};
+
+/** Awaited wrapper over callback-form execFile — deliberately NOT spawnSync:
+ *  a synchronous 10-minute child would stall pi's event loop and freeze the
+ *  TUI. Resolves for every failure mode; never rejects, never throws. */
+function execFileAsync(command: string, args: string[]): Promise<PdfRunOutcome> {
+  return new Promise((resolveOutcome) => {
+    execFile(command, args, {
+      encoding: "utf-8",
+      timeout: _PDF_TIMEOUT_MS,
+      windowsHide: true,
+      maxBuffer: _PDF_MAX_BUFFER,
+    }, (err, stdout, stderr) => {
+      const e = err as { code?: unknown; signal?: unknown; killed?: unknown; message?: unknown } | null;
+      const rawCode = e === null || e === undefined ? undefined : e.code;
+      resolveOutcome({
+        // err === null → node reports SUCCESS with no err object at all, so a
+        // clean exit has no numeric code attached — map it to 0 explicitly,
+        // otherwise every successful run looked like "exited without a status
+        // code". Non-zero exit → err.code is the NUMBER; anything else → null.
+        exitCode: e === null || e === undefined ? 0 : (typeof rawCode === "number" ? rawCode : null),
+        signal: typeof e?.signal === "string" ? e.signal : null,
+        killed: e?.killed === true || typeof e?.signal === "string",
+        enoent: rawCode === "ENOENT",
+        // Preserved verbatim (stringified) — a NON-numeric code never reaches
+        // exitCode above, so this is the only place it survives to the log.
+        errorCode: rawCode === null || rawCode === undefined || typeof rawCode === "number" ? null : String(rawCode),
+        errorMessage: typeof e?.message === "string" && e.message.trim()
+          ? e.message.replace(/\s+/g, " ").trim().slice(0, 200)
+          : null,
+        stdout: typeof stdout === "string" ? stdout : String(stdout ?? ""),
+        stderr: typeof stderr === "string" ? stderr : String(stderr ?? ""),
+      });
+    });
+  });
+}
 
 /**
- * Run pdf2text.py on the target folder to convert all PDFs to TXT before
- * indexing.  The script skips existing non-empty .txt files by default, so
- * repeated runs are cheap.  Failures are non-fatal — we log and continue.
+ * Run pdf2text.py on `root` — a FOLDER (the script exits 1 on a file path, so
+ * callers resolve file roots to their parent directory). The script skips only
+ * CURRENT sidecars (line-1 marker + not older than the PDF), so legacy/stale
+ * sidecars auto-upgrade on the first pre-step run while repeat runs stay cheap. AWAITED
+ * (async execFile, never spawnSync) so the conversion yields to the event
+ * loop. Failures are non-fatal: every failure path logs the full debugging
+ * context (script path + exists, exact command + cwd, kill/exit status, and
+ * the output tail) below, then returns — this function never throws.
  */
-function runPdfToTxt(absPath: string, notify?: (msg: string, level?: string) => void): void {
+async function runPdfToTxt(root: string, notify?: PdfNotify): Promise<void> {
+  const command = `python ${_PDF2TEXT} ${root}`;
   if (!existsSync(_PDF2TEXT)) {
-    notify?.(`[rag] pdf2text.py not found at ${_PDF2TEXT} — skipping PDF conversion`, "warning");
+    notify?.(`[rag] pdf2text.py not found at ${_PDF2TEXT} — skipping PDF conversion (${pdfDiagContext(command)})`, "warning");
     return;
   }
-  notify?.(`[rag] Converting PDFs to TXT in ${absPath} …`, "info");
-  const r = spawnSync("python", [_PDF2TEXT, absPath], {
-    encoding: "utf-8",
-    timeout: 600_000, // 10 min cap
-    windowsHide: true,
-  });
-  const lastLine = (r.stdout || r.stderr || "").trim().split("\n").pop() || "";
-  if (r.status === 0) {
-    notify?.(`[rag] PDF conversion done — ${lastLine}`, "info");
-  } else if (r.status === null) {
-    notify?.(`[rag] PDF conversion timed out or was killed`, "warning");
-  } else {
-    notify?.(`[rag] PDF conversion exited with code ${r.status} — ${lastLine}`, "warning");
+  const t0 = Date.now();
+  const out = await execFileAsync("python", [_PDF2TEXT, root]);
+  const elapsed = Date.now() - t0;
+  const combined = `${out.stdout}\n${out.stderr}`;
+  const tail = pdfOutputTail(combined) || "(no output)";
+  const parsed = parsePdf2TextOutput(combined);
+
+  // ── failure paths (ALL non-fatal, ALL fully contextualized) ──
+  if (out.enoent) {
+    notify?.(`[rag] PDF conversion FAILED — python not found on PATH (${pdfDiagContext(command)})`, "warning");
+    return;
   }
+  if (out.killed || elapsed >= _PDF_TIMEOUT_MS) {
+    notify?.(
+      `[rag] PDF conversion timed out or was killed after ${_PDF_TIMEOUT_MS} ms — root: ${root} (killed: true; signal: ${out.signal ?? "n/a"}; exit code: ${out.exitCode ?? "n/a"}; err: ${out.errorCode ?? "none"}; message: ${out.errorMessage ?? "none"}; ${pdfDiagContext(command)}) — tail: ${tail}`,
+      "warning",
+    );
+    return;
+  }
+  // pdf2text exits 1 when ≥1 file failed … but report the per-file failures
+  // themselves, once, whatever the exit code (DONE `Z failed` counts, or
+  // ERROR: lines seen when the summary never printed).
+  const failures = parsed.failed !== null ? parsed.failed : parsed.failedFiles.length;
+  if (failures > 0) {
+    const shown = parsed.failedFiles.slice(0, 5).join(", ");
+    const more = parsed.failedFiles.length > 5 ? ` (+${parsed.failedFiles.length - 5} more)` : "";
+    notify?.(
+      `[rag] PDF conversion — ${failures} PDF(s) FAILED to convert under ${root}: ${shown || "(unknown files)"}${more} — these PDFs stay unindexed` +
+        ` (exit code: ${out.exitCode ?? "n/a"}; ${pdfDiagContext(command)}) — tail: ${tail}`,
+      "warning",
+    );
+    return;
+  }
+  if (out.exitCode === null) {
+    // A null code is NOT automatically a failure: when the run's own output
+    // says the work was DONE (no PDFs at all, or every found PDF already had
+    // its sidecar), treat it exactly like a clean-exit success — silent, no
+    // warning, no info line. Only a run that neither completed nor exited
+    // cleanly is REPORTED, now with the preserved diagnostics (a bare "no
+    // status code" with no err/message was undiagnosable — 'err: none' is the
+    // genuinely-absent case worth noticing).
+    if (parsed.noPdfs || (parsed.converted !== null && parsed.converted === 0)) return;
+    notify?.(
+      `[rag] PDF conversion FAILED — python exited without a status code — err: ${out.errorCode ?? "none"} — message: ${out.errorMessage ?? "none"} — root: ${root} (${pdfDiagContext(command)}) — tail: ${tail}`,
+      "warning",
+    );
+    return;
+  }
+  if (out.exitCode !== 0) {
+    notify?.(`[rag] PDF conversion exited with code ${out.exitCode} — root: ${root} (${pdfDiagContext(command)}) — tail: ${tail}`, "warning");
+    return;
+  }
+
+  // ── success: NOTHING for PDF-less runs, nothing when everything was an
+  // already-converted sidecar — conversion must not add noise; otherwise at
+  // most ONE info line per root (the pdf2text DONE summary). ──
+  if (parsed.noPdfs) return;
+  if (parsed.converted !== null && parsed.converted === 0) return;
+  notify?.(`[rag] PDF conversion done — ${parsed.summary ?? (pdfOutputTail(combined, 1) || "done")}`, "info");
+}
+
+/**
+ * Shared PDF→TXT pre-step for EVERY build entry point — run BEFORE the file
+ * walk so the freshly-written .txt sidecars are picked up by that SAME walk.
+ * Dedupes roots, drops vanished paths, and never hands a FILE to pdf2text.py
+ * (it exits 1 with `error: not a folder: …`): a file root converts only when
+ * it ends in .pdf, and then via its parent directory. One awaited python run
+ * per deduped directory; failures are reported by runPdfToTxt and never throw.
+ */
+async function convertPdfsForBuild(roots: string[], notify?: PdfNotify): Promise<void> {
+  const dirs = new Set<string>();
+  for (const raw of roots) {
+    if (!raw) continue;
+    const abs = resolve(raw);
+    if (!existsSync(abs)) continue; // vanished root — nothing to convert, no noise
+    let isDir = false;
+    try { isDir = statSync(abs).isDirectory(); } catch { continue; } // raced away
+    if (isDir) { dirs.add(abs); continue; }
+    if (/\.pdf$/i.test(abs)) dirs.add(dirname(abs)); // .pdf file → its parent folder
+    // any other file root (an indexed .txt sidecar, an .md, …) → nothing to do
+  }
+  if (!dirs.size) return; // no conversion candidates at all → perfectly silent
+  if (!existsSync(_PDF2TEXT)) {
+    // Script missing → ONE warning per run with the exact command we would
+    // have attempted (first root), then give up — still non-fatal.
+    const first = [...dirs][0];
+    notify?.(`[rag] pdf2text.py not found at ${_PDF2TEXT} — skipping PDF conversion (${pdfDiagContext(`python ${_PDF2TEXT} ${first}`)})`, "warning");
+    return;
+  }
+  for (const dir of dirs) await runPdfToTxt(dir, notify); // awaited: sidecars exist before the walk
+}
+
+/**
+ * The interactive network confirmation for ONE explicit build — the mirror's
+ * NETWORK GATE. Exactly two rows, "No" first: ExtensionUIDialogOptions has no
+ * preselect, so the selector OPENS on entry 0 = the default No (Enter = No);
+ * only picking "Yes" returns true. Cancel (undefined) is a normal, SILENT No;
+ * an UNREACHABLE UI (print mode, stale ctx, any site without a real UI
+ * context) still defaults to No = zero network but says so ONCE through a
+ * warning toast — an invisible confirmation fallback is a defect. Never a
+ * crash, never a third choice, no session caching. The adaptive count wording
+ * (0/1/N, no duration ever) lives in mirror.ts revalidationPrompt() so the
+ * mirror harness can pin it directly.
+ */
+function revalidateConfirm(ctx: ExtensionContext): NonNullable<MirrorPrepOptions["confirmRevalidate"]> {
+  return async (knownCount: number): Promise<boolean> => {
+    try {
+      const chosen = await ctx.ui.select(revalidationPrompt(knownCount), ["No", "Yes"]);
+      return chosen === "Yes";
+    } catch {
+      // An unreachable UI must be VISIBLE: exactly one warning per call, then
+      // the correct default (No = zero network). A cancel/undefined above
+      // needs no toast — that is a user's normal No — and the two-row
+      // contract never grows a third entry. The inner guard keeps the
+      // never-throws contract even when ctx is too stale for notify either.
+      try {
+        ctx.ui.notify("Revalidation prompt unavailable → defaulting to No (zero network)", "warning");
+      } catch { /* the ctx is as unreachable here as it was in select */ }
+      return false;
+    }
+  };
+}
+
+/** The ONE early pre-step heads-up, shared verbatim by the interactive build
+ *  entries: convertPdfsForConfig below (rebuild / refresh — mirror branch) and
+ *  the /rag index branch (the only entry that reaches mirrorPrepStep
+ *  directly). Informational only: no duration anywhere (user rule), exactly
+ *  one line per build entry (neither path reaches the other, so no doubling),
+ *  and gated on BOTH a non-empty mirrorSources (feature off → nothing at all)
+ *  and — on the convertPdfsForConfig path — the mirror flag, so the
+ *  age-triggered background refresh and the rag_index tool path never see it.
+ *  It exists because mirrorPrepStep (legacy dump migration + revalidation)
+ *  can run for tens of seconds BEFORE the first user-visible "Scanning tracked
+ *  paths…". */
+const PRE_STEP_START_NOTE = "[rag] pre-step: mirror migration + revalidation (+ PDF sidecars)…";
+
+/**
+ * Config-aware wrapper around convertPdfsForBuild: conversion roots =
+ * config.trackedPaths (existing dirs AND files); when nothing is tracked,
+ * fall back to the deduped parent directories of the known index files — the
+ * same fallback the refresh paths use to enumerate `files`.
+ */
+async function convertPdfsForConfig(
+  config: RagConfig,
+  indexFilesFallback: string[],
+  notify?: PdfNotify,
+  mirror = true,
+  mirrorOpts?: MirrorPrepOptions,
+): Promise<void> {
+  // HTML mirror pre-step FIRST: the dump folder it may just have auto-tracked
+  // must be part of the roots below and of the walk that follows. `mirror` is
+  // false on the age-triggered background path only — revalidation (and every
+  // network request) belongs to EXPLICIT builds, never to oldness — and
+  // `mirrorOpts` (the Yes/No confirmation) is threaded through so an
+  // interactive entry point can ask before the revalidation: omitted =
+  // non-interactive = zero network, no popup (see revalidateConfirm).
+  // ONE early heads-up FIRST (feature ON only, mirror branch only, no
+  // duration): the mirror pre-step below can run for tens of seconds and used
+  // to leave the build silent until "Scanning tracked paths…".
+  if (mirror && (config.mirrorSources ?? []).some(s => String(s ?? "").trim().length > 0)) {
+    notify?.(PRE_STEP_START_NOTE, "info");
+  }
+  if (mirror) await mirrorPrepStep(config, notify, mirrorOpts);
+  const roots = config.trackedPaths.length
+    ? config.trackedPaths
+    : [...new Set(indexFilesFallback.map((f) => dirname(f)))];
+  await convertPdfsForBuild(roots, notify);
 }
 
 export default function (pi: ExtensionAPI) {
@@ -171,9 +484,9 @@ export default function (pi: ExtensionAPI) {
   //   main session (env unset)      → sees rag_index + the hook, zero retrieval tools
   const isSubagentProcess = isRagSubagentProcess();
 
-  // Remove secondary DB files orphaned by a build whose process died before
-  // (or during) the final swap. The live reference file is only ever touched
-  // by the swap itself, so orphans can never corrupt the index — litter only.
+  // Sweep legacy build-aside leftovers (rag.db.build-* / rag.db.old-*) from
+  // older versions — pure litter removal; in-place builds never create such
+  // files and the live index is never touched here.
   try {
     cleanupOrphanedSecondaries(getRagDir());
   } catch { /* best effort */ }
@@ -221,50 +534,41 @@ export default function (pi: ExtensionAPI) {
       // ── PROFILE → effective dispatch (computed BEFORE the blocking gate;
       // the Okf family = okf-wiki / okf-agent — see config.ts
       // OKF_VARIANT_PROFILES) ──
-      // Precedence (documented): any profile in OKF_VARIANT_PROFILES WINS
-      // over the ragSubprocess config and runs the Okf-family child
-      // (subprocessOkf.ts — the profile selects the variant prompt/tools/cap)
-      // — strict bundle-only, NO fallthrough to the all-grep agent or any
-      // other resource. Every other profile (all-grep-full, grep-vector)
-      // dispatches to the all-grep agent under whatever ragSubprocess holds
-      // (default "G" — the grep & expand researcher; the stored token "d" is
-      // an accepted alias of "G");
-      // effectiveFrom() is the SHARED reader the /rag status
-      // row renders too (config.ts), so the widget never claims a different
-      // subprocess than this hook would spawn.
+      // Precedence: any profile in OKF_VARIANT_PROFILES WINS over the
+      // ragSubprocess config and runs the Okf-family child (subprocessOkf.ts —
+      // the profile selects the variant prompt/tools/cap) — strict
+      // bundle-only, NO fallthrough to the corpus researcher or any other
+      // resource. The only other profile (all-grep-full) dispatches
+      // to the stored ragSubprocess process (default "all-grep-full").
+      // effectiveFrom() is the SHARED reader the /rag status row renders too
+      // (config.ts), so the widget never claims a different process than this
+      // hook would spawn.
       const dispatch = effectiveFrom(config);
       if (dispatch.fellBack) {
         ragEcho(ctx, `[rag] stored ragProfile "${config.ragProfile}" invalid — using "${dispatch.profile}"`, "warning");
       }
-      // Back-compat note: a stored legacy A/B/C/EF
-      // value is normalized to "G" by normalizeRagSubprocess (config.ts) —
-      // exactly ONE stderr note here (the stored token "d" is a SILENT
-      // accepted alias of "G" — no note), the dispatch below never sees a
-      // raw stored value.
+      // One notice for an invalid stored ragSubprocess value
+      // (normalizeRagSubprocess folded it to the default process); the
+      // dispatch below never sees a raw stored value.
       if (dispatch.subFellBack) {
         ragEcho(ctx, `[rag] stored ragSubprocess "${dispatch.subStored}" invalid — using "${dispatch.sub}"`, "warning");
       }
-      // The Okf family must never be SILENTLY false: with
-      // the blocking gate off, the dispatch block below cannot run, so the void
-      // edge must be announced (NO other resource could answer either way while
-      // the gate is off).
+      // The Okf family must never be SILENTLY false: with the blocking gate
+      // off, the dispatch block below cannot run, so the void edge must be
+      // announced (no other resource runs either way while the gate is off).
       // Log one line and take the void edge: return with NOTHING injected.
-      // Reason is profile-DYNAMIC (2026-10-17): for okf-only the rendered
-      // string is byte-identical to the old literal, for okf-wiki/okf-inline/okf-agent
-      // the footer can no longer claim the wrong option.
+      // The reason names the SELECTED profile rather than a fixed literal, so
+      // the footer always claims the option that would have run.
       if (dispatch.effective === "Okf" && config.ragSubagentHookBlocking !== true) {
         setStatusSafe(buildRagStatusText({ kind: "inactive", reason: `${dispatch.profile} profile inactive (ragSubagentHookBlocking=false) — nothing injected` }));
         return;
       }
 
-      // With the blocking gate off and a NON-Okf
-      // profile (the Okf profile has already taken its no-injection edge
-      // above), the DEFAULT config (ragSubagentHookBlocking=false, a non-Okf
-      // profile) reached NO footer write at all → stale/wrong footer and an
-      // invisible "does not inject". Announce the outcome under the reserved
-      // "rag" key here. Control is NOT interrupted: it falls through to the
-      // stale-index detection below (only staleness runs, the gate stays
-      // skipped, the hook completes as before).
+      // With the blocking gate off and a NON-Okf profile (the Okf profile
+      // has already taken its no-injection edge above) NOTHING is injected:
+      // announce the outcome under the reserved "rag" key. Control is NOT
+      // interrupted — it falls through to the stale-index detection below
+      // (only staleness runs, the gate stays skipped).
       if (config.ragSubagentHookBlocking !== true) {
         setStatusSafe(buildRagStatusText({ kind: "inactive", reason: "auto-injection gate off (ragSubagentHookBlocking=false) — nothing injected" }));
       }
@@ -274,34 +578,31 @@ export default function (pi: ExtensionAPI) {
       // ragSubagentHookBlocking === true. By default (false) this block is
       // skipped, NOTHING is injected and only the stale-index detection at
       // the end of this hook runs (there is no inline auto-injection path).
-      // When enabled, on timeout / failure
-      // / empty output it injects NOTHING and logs (hard cap:
-      // ragSubagentHookTimeoutMs); the code inside remains reachable. (The
-      // okf-only exclusion above this block owns ITS edge separately.)
+      // When enabled, on timeout / failure / empty output it injects NOTHING
+      // and logs (hard cap: ragSubagentHookTimeoutMs).
       if (config.ragSubagentHookBlocking === true && !process.env.PI_RAG_SUBAGENT) {
         let subagentInj: { message: { customType: string; content: string; display: boolean } } | undefined;
-        // Dispatch to the configured injection subprocess. Every arm shares
-        // the SAME injection contract: <rag-context> wrapper, display:
-        // false, a run.ok success gate, empty → inject nothing, and a hard
-        // overall timeout (ragSubagentHookTimeoutMs). Live dispatch surface:
-        // G (production — the all-grep agent, the grep & expand process),
-        // S (smoke), Okf (the Okf family): stored legacy values normalize to
-        // G — normalizeRagSubprocess in config.ts (the stored token "d" is a
-        // silent accepted alias of G).
+        // Dispatch to the configured injection process. Every arm shares the
+        // SAME injection contract: <rag-context> wrapper, display: false, a
+        // run.ok success gate, empty → inject nothing, and a hard overall
+        // timeout (ragSubagentHookTimeoutMs). Live dispatch surface:
+        // all-grep-full (the production corpus researcher), smoke (the
+        // validation child), Okf (the Okf family) — stored ragSubprocess
+        // values are validated by normalizeRagSubprocess in config.ts.
         // sub/effective both come from the shared effectiveFrom() read above
-        // (ONE source with the /rag status row; the "G" default lives in
-        // normalizeRagSubprocess).
+        // (ONE source with the /rag status row; the "all-grep-full" default
+        // lives in normalizeRagSubprocess).
         const effective = dispatch.effective;
         const sub = effective;
-        // Footer label: PROCESS NAME for G ("grep & expand"), Okf/S as-is.
-        const runLabel = subprocessDisplayName(effective);
+        // Footer label: the process name itself (all-grep-full | smoke | Okf).
+        const runLabel = effective;
         try {
           // Definite-assignment assertion: profile resolution + the
-          // normalizeRagSubprocess back-compat map restrict every reachable
-          // dispatch to Okf/G/S below (stored legacy codes normalize to G),
-          // so `run` IS assigned on every reachable path. Even a
-          // hypothetical miss would throw inside this try → caught, logged as
-          // FAILED, void edge — never a session crash.
+          // normalizeRagSubprocess validation restrict every reachable
+          // dispatch to Okf/all-grep-full/smoke below, so `run` IS assigned
+          // on every reachable path. Even a hypothetical miss would throw
+          // inside this try → caught, logged as FAILED, void edge — never a
+          // session crash.
           let run!: {
             ok: boolean; timedOut: boolean; content: string | null;
             wallMs: number; tokensIn: number; tokensOut: number; note?: string;
@@ -337,12 +638,13 @@ export default function (pi: ExtensionAPI) {
               tokensOut: r.tokensOut,
               note: r.note,
             };
-          } else if (sub === "G") {
-            // PRODUCTION all-grep arm: the grep & expand researcher —
-            // G finds with grep, then reads to expand the context it found.
-            // Visible classical-subagent panel + escape gate included (shared
-            // runner in subprocessSmoke.ts); its final message IS the injection
-            // payload, "UNRELATED" = the empty-payload edge.
+          } else if (sub === "all-grep-full") {
+            // all-grep-full arm: the corpus researcher — finds with grep and
+            // the budgeted rag_query/rag_expand enrichment, then reads to
+            // expand the context it found. Visible classical-subagent panel +
+            // escape gate included (shared runner in subprocessSmoke.ts); its
+            // final message IS the injection payload, "UNRELATED" = the
+            // empty-payload edge.
             // thinking level: config.ragThinkingLevel (`/rag effort [level]`,
             // default "high") — absent/null config values fall back to
             // GREP_THINKING_LEVEL inside runSubprocessGrep. Model order is handled
@@ -352,9 +654,9 @@ export default function (pi: ExtensionAPI) {
             const r = await runSubprocessGrep({
               prompt,
               ctx,
-              // dispatch.profile reaches the G child so the all-grep-full
-              // REFERENCE profile can lift the payload cap (subprocessGrep.ts
-              // variant); an unknown/legacy variant falls back to the classic branch → byte-identical.
+              // dispatch.profile reaches the child so variant-specific
+              // behavior (subprocessGrep.ts) can key off it; unknown values
+              // fall back to the default branch.
               variant: dispatch.profile,
               trackedPaths: config.trackedPaths,
               timeoutMs: config.ragSubagentHookTimeoutMs,
@@ -381,8 +683,9 @@ export default function (pi: ExtensionAPI) {
             // call), the payload gates (>= 800 B, >= 5 file:line cites), the
             // 30-min interval and 24-h hash-ledger throttles and the
             // single-child latch (okfCreation.ts module latch, its own timeout
-            // = 240 000 ms). TWO call sites: THIS index.ts G arm and the
-            // subprocessOkf.ts `okf-agent` RELAY arm (grep-all-rag answer).
+            // = 240 000 ms). TWO call sites: THIS index.ts all-grep-full arm
+            // and the subprocessOkf.ts `okf-agent` RELAY arm (grep-all-rag
+            // answer).
             // startDetachedOkfCreation returns synchronously; the detached
             // promise outlives this hook — the extension process keeps it
             // alive after the hook returns. Recursion
@@ -405,7 +708,7 @@ export default function (pi: ExtensionAPI) {
                 ragEcho(ctx, `[rag] okf-creation dispatch failed: ${err instanceof Error ? err.message : String(err)}`, "error");
               }
             }
-          } else if (sub === "S") {
+          } else if (sub === "smoke") {
             // SMOKE (the in-service validation gate): the classical-subagent
             // validation path — live subagent panel in the harness +
             // escape-cancels-subagent-only semantics (subprocessSmoke.ts).
@@ -449,15 +752,14 @@ export default function (pi: ExtensionAPI) {
           setStatusSafe(buildRagStatusText({ kind: "failed", label: runLabel, message: msg }));
         }
         if (subagentInj) return subagentInj;
-        // SMOKE, G and the OKF profiles OWN the whole hook: on a clean
-        // run the injection above is the subagent's answer; after an
+        // smoke, all-grep-full and the OKF profiles OWN the whole hook: on a
+        // clean run the injection above is the subagent's answer; after an
         // escape/void/timeout the conversation resumes with NOTHING injected
-        // (for okf-only that emptiness is the D3 contract: NO other resource
-        // runs).
-        if (sub === "S" || sub === "G" || effective === "Okf") return;
-        // Every dispatch arm (G/S/Okf) is covered by this fence: nothing
-        // falls through — after the closing brace only the stale-index
-        // detection below remains.
+        // (Okf arm: NO other resource runs).
+        if (sub === "smoke" || sub === "all-grep-full" || effective === "Okf") return;
+        // Every dispatch arm (all-grep-full/smoke/Okf) is covered by this
+        // fence: nothing falls through — after the closing brace only the
+        // stale-index detection below remains.
       }
 
       // ── Stale-index detection (the only hook work left when injection is
@@ -465,7 +767,7 @@ export default function (pi: ExtensionAPI) {
       // Staleness is only DETECTED here — the refresh itself runs detached
       // (startStaleRefresh) so this hook never blocks the agent turn: the
       // harness stays responsive while the background build runs, and the
-      // fresh index is swapped in atomically when the build completes.
+      // fresh index lands atomically (one transaction) when the build completes.
       const database = openDb();
       let staleTriggered = false;
       try {
@@ -483,12 +785,12 @@ export default function (pi: ExtensionAPI) {
       }
 
       // Kick off the non-blocking background refresh only AFTER the live DB
-      // handle is closed, so the final atomic swap never fights our own
-      // connection for the reference file.
+      // handle is closed, so the background build's single write transaction
+      // never contends with a connection this hook still holds.
       if (staleTriggered) {
         const task = startStaleRefresh(config, ctx);
         if (task && process.env.PI_RAG_BG_WAIT) {
-          // Test/CI knob: wait for the background build to finish and swap in
+          // Test/CI knob: wait for the background build to finish
           // before the turn continues. Never used in normal operation.
           await task;
         }
@@ -498,11 +800,10 @@ export default function (pi: ExtensionAPI) {
 
   // ── Background stale-index refresh (non-blocking) ──
   // When the index is stale, this kicks off a DETACHED build: it reindexes
-  // into a secondary database file (a name that does not exist yet) and only
-  // at the very end moves the live `rag.db` reference aside, renames the new
-  // file onto it and deletes the old reference file. Searches keep running
-  // against the old database meanwhile — the harness is never idle and the
-  // index is never half-built.
+  // and the whole delta commits in ONE transaction on the live database at
+  // the very end. Searches keep serving the previous index until that commit
+  // — the harness is never idle and the index is never half-built (a crash
+  // before the commit rolls the transaction back, untouched).
   function startStaleRefresh(config: RagConfig, ctx: ExtensionContext): Promise<unknown> | null {
     noteRagTerminal(ctx);
     if (isBuildActive()) {
@@ -511,14 +812,14 @@ export default function (pi: ExtensionAPI) {
       return null;
     }
     if (ctx.mode === "print" && !process.env.PI_RAG_BG_WAIT) {
-      // Short-lived process: a detached build would be killed at exit and only
-      // leave an orphaned secondary file behind (cleaned up at next start).
+      // Short-lived process: a detached build would be killed at exit before
+      // its transaction ever commits — the live index just stays as it is.
       process.stderr.write(`\r\x1b[2K[rag] index stale — background refresh skipped (short-lived print session — run /rag refresh in a TUI session)\n`);
       return null;
     }
 
     // TUI: silent — the build progress lands in the footer (RAG_BUILD_STATUS_KEY).
-    ragQuiet(ctx, `[rag] index stale — background refresh started (secondary-DB build, swaps in when done)`);
+    ragQuiet(ctx, `[rag] index stale — background refresh started (in-place build, commits when done)`);
     const ui = ctx.ui;
     const safeStatus = (key: string | undefined, text?: string) => {
       try { ui.setStatus(key, text); } catch { /* ctx may be stale after shutdown */ }
@@ -534,25 +835,31 @@ export default function (pi: ExtensionAPI) {
         // — and files of newly-supported extensions, e.g. PDF/DOCX — are
         // picked up. For pre-trackedPaths indexes, fall back to refreshing
         // only known files.
+        // PDF→TXT pre-step BEFORE the walk so converted sidecars ride the same
+        // list; the pre-trackedPaths fallback list is computed ONCE and shared
+        // by the conversion pre-step and the walk below.
+        const fallbackFiles = config.trackedPaths.length ? [] : Object.keys(loadIndex().files);
+        // Background refresh = triggered purely by index age → mirror:FALSE
+        // (no revalidation/fetch on oldness; explicit builds own the mirror).
+        await convertPdfsForConfig(config, fallbackFiles, notify, false);
         const files = config.trackedPaths.length
           ? await collectFromTrackedAsync(config)
-          : Object.keys(loadIndex().files).filter(f => existsSync(f));
+          : fallbackFiles.filter(f => existsSync(f));
         if (!files.length) {
           notify("[rag] Background refresh: no tracked files found — nothing to do.", "warning");
           return;
         }
         const result = await buildAndSwapIndex({
           paths: files,
-          copyExisting: true,
           progress: {
             onFile: (cur, tot, name) => safeStatus(RAG_BUILD_STATUS_KEY, `■ [bg refresh] chunking ${cur}/${tot} · ${name}`),
             onEmbed: (done, tot) => safeStatus(RAG_BUILD_STATUS_KEY, `■ [bg refresh] embedding ${done}/${tot} chunks`),
-            onSave: () => safeStatus(RAG_BUILD_STATUS_KEY, "■ [bg refresh] swapping in new index…"),
+            onSave: () => safeStatus(RAG_BUILD_STATUS_KEY, "■ [bg refresh] writing index in place…"),
           },
         });
         const secs = ((Date.now() - t0) / 1000).toFixed(1);
-        ragQuiet(ctx, `[rag] background refresh done — ${result.indexed} re-indexed · ${result.chunks} chunks · index swapped in (${secs}s)`);
-        notify(`[rag] Background refresh done: ${result.indexed} file(s) re-indexed · ${result.chunks} chunks · index swapped in (${secs}s).`);
+        ragQuiet(ctx, `[rag] background refresh done — ${result.indexed} re-indexed · ${result.chunks} chunks · index committed in place (${secs}s)`);
+        notify(`[rag] Background refresh done: ${result.indexed} file(s) re-indexed · ${result.chunks} chunks · index committed in place (${secs}s).`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         ragQuiet(ctx, `[rag] BACKGROUND REFRESH FAILED — store: ${getRagDir()} · previous index left untouched · error: ${msg}`);
@@ -569,24 +876,24 @@ export default function (pi: ExtensionAPI) {
 
   // ── /rag command ──
   const RAG_SUBCOMMANDS: { value: string; label: string; description: string }[] = [
-    { value: "subagent",  label: "subagent",  description: "Get/set the persistent subagent profile (okf-wiki, okf-agent, all-grep-full, grep-vector; bare pops the choice list) - bench 10q: okf-wiki 78%/1.7m/65k, okf-agent 78%/99%, 1.7m/4.1m, 65k/120k, all-grep-full 99%/4.1m/120k, grep-vector 88%/2.6m/98k" },
+    { value: "subagent",  label: "subagent",  description: "Get/set the persistent subagent profile (okf-wiki, okf-agent, all-grep-full; bare pops the choice list) - bench 10q: okf-wiki 78%/1.7m/65k, okf-agent 78%/99%, 1.7m/4.1m, 65k/120k, all-grep-full 99%/4.1m/120k" },
     { value: "index",    label: "index",    description: "Index a file or directory" },
     { value: "search",   label: "search",   description: "Search the index" },
     { value: "find",     label: "find",     description: "List indexed files matching a glob" },
     { value: "status",   label: "status",   description: "Show index statistics" },
-    { value: "rebuild",  label: "rebuild",  description: "Re-embed tracked files in a secondary DB, swapped in atomically (--force = from scratch)" },
+    { value: "rebuild",  label: "rebuild",  description: "Re-embed tracked files in place (one transaction) (--force = from scratch)" },
     { value: "refresh",  label: "refresh",  description: "Incremental refresh — new/changed files only (auto in background when stale)" },
     { value: "clear",    label: "clear",    description: "Clear the index" },
     { value: "exclude",  label: "exclude",  description: "Manage gitignore-style exclude patterns" },
     { value: "ext",      label: "ext",      description: "Manage indexable file-extension allowlist" },
     { value: "on",       label: "on",       description: "Enable auto-injection" },
     { value: "off",      label: "off",      description: "Disable auto-injection" },
-    { value: "effort",    label: "effort",    description: "Pick the grep & expand (G) child thinking level — bare pops ONLY the levels the CHILD model supports" },
-    { value: "model",     label: "model",     description: "Get/set the grep & expand (G) child model (exact provider/id from pi's /model registry; bare pops the list, 'session' clears)" },
+    { value: "effort",    label: "effort",    description: "Pick the all-grep-full child thinking level — bare pops ONLY the levels the CHILD model supports" },
+    { value: "model",     label: "model",     description: "Get/set the all-grep-full child model (exact provider/id from pi's /model registry; bare pops the list, 'session' clears)" },
     // okf-creation toggles — full-argument values so `/rag okf creation ` offers
     // exactly on/off (the fallback filter below matches value.startsWith(prefix)).
-    { value: "okf creation on",  label: "okf creation on",  description: "Keep the detached okf-creation writer child ON after grep-and-expand (G) runs (delta-only OKF bundle enrichment — never blocks the turn)" },
-    { value: "okf creation off", label: "okf creation off", description: "Turn the detached okf-creation writer child OFF after grep-and-expand (G) runs" },
+    { value: "okf creation on",  label: "okf creation on",  description: "Keep the detached okf-creation writer child ON after all-grep-full runs (delta-only OKF bundle enrichment — never blocks the turn)" },
+    { value: "okf creation off", label: "okf creation off", description: "Turn the detached okf-creation writer child OFF after all-grep-full runs" },
     { value: "help",     label: "help",     description: "Show all /rag commands" },
   ];
 
@@ -612,7 +919,7 @@ export default function (pi: ExtensionAPI) {
         const effort = effortContext(completionCtx, loadConfig().ragModel || "");
         const items = effort.supported
           .filter((lvl) => lvl.startsWith(query))
-          .map((lvl) => ({ value: `${head} ${lvl}`, label: lvl, description: `grep & expand (G) child · ${effort.modelId}` }));
+          .map((lvl) => ({ value: `${head} ${lvl}`, label: lvl, description: `all-grep-full child · ${effort.modelId}` }));
         return items.length > 0 ? items : null;
       }
       if (prefix.startsWith("subagent ")) {
@@ -655,9 +962,24 @@ export default function (pi: ExtensionAPI) {
           config.trackedPaths.push(absPath);
           saveConfig(config);
         }
-        // Convert PDFs → TXT before indexing (skip if no convert-pdf extension).
-        runPdfToTxt(absPath, (msg, level) => ctx.ui.notify(msg, level || "info"));
-        const files = collectFiles(absPath, undefined, config.excludePatterns);
+        // ONE early heads-up (same wording + feature gate as
+        // convertPdfsForConfig): /rag index hits mirrorPrepStep directly, so
+        // say so BEFORE the potentially long pre-step instead of staying
+        // silent until "Found N files to index".
+        if ((config.mirrorSources ?? []).some(s => String(s ?? "").trim().length > 0)) {
+          ctx.ui.notify(PRE_STEP_START_NOTE, "info");
+        }
+        // HTML mirror pre-step BEFORE the walk (fetch → dump folder →
+        // auto-tracked); the network is gated by the Yes/No popup.
+        const mirrorDump = await mirrorPrepStep(config, (msg, level) => ctx.ui.notify(msg, level || "info"), {
+          confirmRevalidate: revalidateConfirm(ctx),
+        });
+        // Convert PDFs → TXT before the walk (skip if no convert-pdf extension).
+        await convertPdfsForBuild([absPath], (msg, level) => ctx.ui.notify(msg, level || "info"));
+        let files = collectFiles(absPath, undefined, config.excludePatterns);
+        // The dump folder may live OUTSIDE <path> — union it so THIS build
+        // indexes just-fetched pages instead of waiting for the next refresh.
+        if (mirrorDump) for (const f of collectFiles(mirrorDump, undefined, config.excludePatterns)) if (!files.includes(f)) files.push(f);
         if (!files.length) { ctx.ui.notify(`No indexable files found in: ${path}`, "warning"); return; }
 
         const total = files.length;
@@ -668,12 +990,11 @@ export default function (pi: ExtensionAPI) {
           return CYAN + "█".repeat(filled) + D + "░".repeat(width - filled) + RST;
         }
 
-        // Build-aside: the index is written to a secondary database file, then
-        // swapped atomically onto `rag.db` when done (old reference deleted).
+        // In place: the incremental delta commits in ONE transaction on the
+        // live database when the build finishes (rolled back on failure).
         const result = await withBuildLock("index", () =>
           buildAndSwapIndex({
             paths: files,
-            copyExisting: true,
             progress: {
               onFile(current, total, filename, skipped) {
                 const pct = Math.round((current / total) * 100);
@@ -689,7 +1010,7 @@ export default function (pi: ExtensionAPI) {
             ctx.ui.setStatus(RAG_BUILD_STATUS_KEY, `■ Embedding ${filename} — chunk ${ci}/${total}`);
           },
               onSave() {
-                ctx.ui.setStatus(RAG_BUILD_STATUS_KEY, `■ Saving index — swapping in new database...`);
+                ctx.ui.setStatus(RAG_BUILD_STATUS_KEY, `■ Writing index (in place)...`);
               },
             },
           }),
@@ -701,7 +1022,7 @@ export default function (pi: ExtensionAPI) {
         const secs = (result.durationMs / 1000).toFixed(1);
         const ragDir = getRagDir();
         const scope = ragDir === GLOBAL_RAG_DIR() ? "global" : "project";
-        ctx.ui.notify(`✅ Indexed ${result.indexed} files (${result.chunks} chunks) · ${result.skipped} unchanged · ${secs}s · tracking ${config.trackedPaths.length} path(s) · ${scope} store · built in secondary DB + atomic swap`, "info");
+        ctx.ui.notify(`✅ Indexed ${result.indexed} files (${result.chunks} chunks) · ${result.skipped} unchanged · ${secs}s · tracking ${config.trackedPaths.length} path(s) · ${scope} store · written in place (one transaction)`, "info");
         return;
       }
 
@@ -744,7 +1065,7 @@ export default function (pi: ExtensionAPI) {
         return;
       }
 
-      // ── effort: grep & expand child thinking level via PICKER (`/rag effort [level]`) ──
+      // ── effort: all-grep-full child thinking level via PICKER (`/rag effort [level]`) ──
       // Bare → ctx.ui.select listing
       // ONLY the levels supported by THE MODEL THE CHILD WILL RUN (effortContext:
       // ragModel > session > GREP_MODEL — NOT the session model when an override is
@@ -805,7 +1126,7 @@ export default function (pi: ExtensionAPI) {
         return;
       }
 
-      // ── model: grep & expand child model assignment (`/rag model [assignment]`) ──
+      // ── model: all-grep-full child model assignment (`/rag model [assignment]`) ──
       // bare → a POPUP of the registry — "exactly like pi /model":
       // SAME source (availableModelRefs = modelRuntime.getAvailable()),
       // rendered through ctx.ui.select because ModelSelectorComponent is an
@@ -853,7 +1174,7 @@ export default function (pi: ExtensionAPI) {
               notifyNotPersisted("model", err);
               return;
             }
-            ctx.ui.notify(`[rag] ragModel cleared (was ${was}) — next grep & expand run uses the session model`, "info");
+            ctx.ui.notify(`[rag] ragModel cleared (was ${was}) — next all-grep-full run uses the session model`, "info");
             return;
           }
           const refsNow = availableModelRefs(ctx);
@@ -889,7 +1210,7 @@ export default function (pi: ExtensionAPI) {
             notifyNotPersisted("model", err);
             return;
           }
-          ctx.ui.notify(`[rag] ragModel → ${ref} (was ${was}) — applies from the next grep & expand run`, "info");
+          ctx.ui.notify(`[rag] ragModel → ${ref} (was ${was}) — applies from the next all-grep-full run`, "info");
           return;
         }
         const outcome = resolveModelAssignment(parts[1], availableModelRefs(ctx), {
@@ -983,15 +1304,16 @@ export default function (pi: ExtensionAPI) {
         return;
       }
 
-      // ── okf creation: detached OKF-bundle enrichment after G runs ──
+      // ── okf creation: detached OKF-bundle enrichment after all-grep-full runs ──
       // Word-joined two-token subcommand (`/rag okf creation [on|off]`).
       // Bare → status line + ctx.ui.select (CURRENT value first — the exact
       // /rag subagent pattern; no preselect option exists in the dialog
       // type); on|off → pure resolveOkfCreationChoice reducer (config.ts) →
       // loadConfig copy + saveConfig + the reducer's confirmation line
       // verbatim; anything else → the reducer's error listing `on, off`.
-      // The stored flag gates the fire-and-forget writer call in the G arm
-      // (startDetachedOkfCreation — never awaited, never injected, no UI).
+      // The stored flag gates the fire-and-forget writer call in the
+      // all-grep-full arm (startDetachedOkfCreation — never awaited, never
+      // injected, no UI).
       if (cmd === "okf" && parts[1] && parts[1].toLowerCase() === "creation") {
         const cur = loadConfig().ragOkfCreation !== false ? "on" : "off";
         const outcome = resolveOkfCreationChoice(parts[2], cur);
@@ -1048,6 +1370,14 @@ export default function (pi: ExtensionAPI) {
           const indexedRows = database.prepare("SELECT path, hash, embedded FROM files").all() as Array<{ path: string; hash: string; embedded: number }>;
           const indexed = new Map<string, { hash: string; embedded: number }>(indexedRows.map(f => [normalizePath(f.path), { hash: f.hash, embedded: f.embedded }]));
 
+          // PDF→TXT pre-step BEFORE the walk/diff — a PDF converted here
+          // shows up as a brand-new sidecar .txt in trackedFiles below.
+          // Mirror pre-step threaded with the Yes/No network popup (explicit
+          // /rag rebuild = interactive entry point).
+          await convertPdfsForConfig(config, indexedRows.map(r => r.path), (msg, level) => ctx.ui.notify(msg, level || "info"), true, {
+            confirmRevalidate: revalidateConfirm(ctx),
+          });
+
           // Walking tracked paths can stall the event loop on large trees
           // (45k+ files). Use the async variant + yield up-front so the user
           // gets immediate feedback before the heavy work begins.
@@ -1073,15 +1403,16 @@ export default function (pi: ExtensionAPI) {
           }
 
           // Files in the index but no longer present (deleted, excluded, or untracked).
-          // They are pruned in the NEW database by the build (deletePaths) —
-          // the live database is never modified during a build.
+          // They are pruned inside the SAME transaction that writes the
+          // rebuild's delta — the prune only becomes visible when it commits.
           const droppedFiles = [...indexed.keys()].filter(f => !presentInIndex.has(f));
 
           // Incremental default: only new + changed files are re-read/re-chunked/
           // re-embedded. Unchanged files keep their existing vectors — which is
           // what makes a normal rebuild finish in seconds instead of minutes.
-          // --force: from-scratch build (copyExisting=false) — re-reads +
-          // re-chunks + re-embeds the whole corpus ("I changed the embedding
+          // --force: from-scratch build — re-reads + re-chunks + re-embeds
+          // the whole corpus, and the build prunes every indexed file outside
+          // the path list (from-scratch semantics: "I changed the embedding
           // model / want a full re-embed" path).
           const dirty = force ? [...new Set(trackedFiles)] : [...new Set([...changedFiles, ...newFiles])];
 
@@ -1111,14 +1442,13 @@ export default function (pi: ExtensionAPI) {
             return CYAN + "█".repeat(filled) + D + "░".repeat(width - filled) + RST;
           }
 
-          // Build-aside: the rebuild is written to a secondary database file,
-          // then swapped atomically onto `rag.db` when done (old reference
-          // file deleted). The live index serves searches the whole time.
+          // In place: the whole rebuild delta commits in ONE transaction on
+          // the live database at the end; searches keep serving the previous
+          // index until that commit lands.
           const result = await withBuildLock("rebuild", () =>
             buildAndSwapIndex({
               paths: dirty,
               force,
-              copyExisting: !force,
               deletePaths: force ? undefined : droppedFiles,
               progress: {
                 onFile(current, total, filename, skipped) {
@@ -1144,7 +1474,7 @@ export default function (pi: ExtensionAPI) {
                   ctx.ui.setStatus(RAG_BUILD_STATUS_KEY, `■ Embedding ${filename} — chunk ${ci}/${total}`);
                 },
                 onSave() {
-                  ctx.ui.setStatus(RAG_BUILD_STATUS_KEY, `■ Saving index — swapping in new database...`);
+                  ctx.ui.setStatus(RAG_BUILD_STATUS_KEY, `■ Writing index (in place)...`);
                 },
               },
             }),
@@ -1168,6 +1498,12 @@ export default function (pi: ExtensionAPI) {
         // Walking tracked paths can stall the event loop on large trees —
         // use the async variant + yield up-front.
         ctx.ui.setStatus(RAG_BUILD_STATUS_KEY, "■ Refreshing — scanning files");
+        // PDF→TXT pre-step BEFORE the walk, so sidecars of new/changed PDFs
+        // are part of the very file list this refresh builds. Mirror pre-step
+        // with the Yes/No network popup (explicit /rag refresh = interactive).
+        await convertPdfsForConfig(config, Object.keys(index.files), (msg, level) => ctx.ui.notify(msg, level || "info"), true, {
+          confirmRevalidate: revalidateConfirm(ctx),
+        });
         const files = config.trackedPaths.length
           ? await collectFromTrackedAsync(config)
           : Object.keys(index.files).filter(f => existsSync(f));
@@ -1184,11 +1520,11 @@ export default function (pi: ExtensionAPI) {
           return CYAN + "█".repeat(filled) + D + "░".repeat(width - filled) + RST;
         }
 
-        // Build-aside + atomic swap (the live index serves searches meanwhile).
+        // In place: the delta commits in one transaction (searches keep
+        // serving the previous index until then).
         const result = await withBuildLock("refresh", () =>
           buildAndSwapIndex({
             paths: files,
-            copyExisting: true,
             progress: {
               onFile(current, total, filename, skipped) {
                 const pct = Math.round((current / total) * 100);
@@ -1204,7 +1540,7 @@ export default function (pi: ExtensionAPI) {
                 ctx.ui.setStatus(RAG_BUILD_STATUS_KEY, `■ Embedding ${filename} — chunk ${ci}/${total}`);
               },
               onSave() {
-                ctx.ui.setStatus(RAG_BUILD_STATUS_KEY, `■ Saving index — swapping in new database...`);
+                ctx.ui.setStatus(RAG_BUILD_STATUS_KEY, `■ Writing index (in place)...`);
               },
             },
           }),
@@ -1375,21 +1711,21 @@ export default function (pi: ExtensionAPI) {
       if (cmd === "help") {
         const pad = (s: string, n: number) => s + " ".repeat(Math.max(0, n - s.length));
         const cmds: [string, string][] = [
-          ["/rag subagent [name]",    "Get/set the profile (okf-wiki, okf-agent, all-grep-full, grep-vector) — bare pops the choice list - bench 10q: okf-wiki 78%/1.7m/65k, okf-agent 78%/99%, 1.7m/4.1m, 65k/120k, all-grep-full 99%/4.1m/120k, grep-vector 88%/2.6m/98k"],
-          ["/rag index <path>",       "Index a file or directory (builds in a secondary DB, swaps in atomically)"],
+          ["/rag subagent [name]",    "Get/set the profile (okf-wiki, okf-agent, all-grep-full) — bare pops the choice list - bench 10q: okf-wiki 78%/1.7m/65k, okf-agent 78%/99%, 1.7m/4.1m, 65k/120k, all-grep-full 99%/4.1m/120k"],
+          ["/rag index <path>",       "Index a file or directory (in place, one transaction)"],
           ["/rag search <query>",     "Hybrid BM25 + vector search over the index"],
           ["/rag find <glob>",        "List indexed files matching a glob (e.g. *.ts, src/*)"],
           ["/rag status",             "Show index stats and active configuration"],
-          ["/rag rebuild [--force]",  "Re-embed tracked files (build-aside + atomic swap); --force = from-scratch DB"],
+          ["/rag rebuild [--force]",  "Re-embed tracked files (in place, one transaction); --force = full re-embed + prune"],
           ["/rag refresh",            "Incremental refresh — only new/changed files (stale index auto-refreshes in the BACKGROUND)"],
           ["/rag clear",              "Delete all indexed chunks"],
           ["/rag exclude <pattern>",  "Add a gitignore-style exclude pattern (omit to list; -<pattern> to remove)"],
           ["/rag ext list|add|remove|reset", "Manage the indexable file-extension allowlist"],
           ["/rag on",                 "Enable automatic RAG injection before each agent turn"],
           ["/rag off",                "Disable automatic RAG injection"],
-          ["/rag effort [level]",     "Pick the grep & expand (G) child thinking level — bare pops ONLY the levels the child model supports"],
-          ["/rag model [ref]",        "Get/set the grep & expand (G) child model ('session' clears) — bare pops pi's model list"],
-          ["/rag okf creation [on|off]", "Detached okf-creation writer enriching the OKF bundle(s) after G runs (bare = status + On/Off picker)"],
+          ["/rag effort [level]",     "Pick the all-grep-full child thinking level — bare pops ONLY the levels the child model supports"],
+          ["/rag model [ref]",        "Get/set the all-grep-full child model ('session' clears) — bare pops pi's model list"],
+          ["/rag okf creation [on|off]", "Detached okf-creation writer enriching the OKF bundle(s) after all-grep-full runs (bare = status + On/Off picker)"],
           ["/rag help",               "Show this help"],
         ];
         const COL = 36;
@@ -1402,10 +1738,8 @@ export default function (pi: ExtensionAPI) {
         ctx.ui.setWidget("rag-help", lines);
         return;
       } else if (cmd !== "status") {
-        // Unknown subcommand must NOT silently render the status widget
-        // (`/rag nonsense` — an unknown subcommand — used to show status,
-        // ignoring its args). Status stays reachable via plain `/rag` /
-        // `/rag status` only.
+        // Unknown subcommands must NOT silently render the status widget:
+        // status stays reachable via plain `/rag` / `/rag status` only.
         ctx.ui.notify(`unknown /rag subcommand "${cmd}"${cmd === "okf" ? ` — use "/rag okf creation [on|off]"` : ""} — see /rag help`, "error");
         return;
       }
@@ -1422,12 +1756,12 @@ export default function (pi: ExtensionAPI) {
       const dModel = resolveGrepModelDetail({ ctx, ragModel: config.ragModel });
       // Truthful subprocess row: ONE shared reader — buildSubprocessStatusTag → effectiveFrom
       // is the same composition the hook dispatches on, so a hand-edited
-      // `"ragSubprocess": null` cannot show status `null` vs hook "G" (the
-      // normalizeRagSubprocess default); the
+      // `"ragSubprocess": null` cannot show status `null` vs the hook's
+      // default process (the normalizeRagSubprocess default); the
       // profile override is re-shown whenever it changed the value, and
       // "(hook inactive)" is appended whenever ragSubagentHookBlocking is off
       // — the whole dispatch block sits behind that gate, so the widget never
-      // prints a subprocess as active when the hook would not run it.
+      // prints a process as active when the hook would not run it.
       const subTag = buildSubprocessStatusTag(config);
       const fileCount = Object.keys(index.files).length;
       const totalTokens = index.chunks.reduce((sum, c) => sum + c.tokens, 0);
@@ -1471,6 +1805,13 @@ export default function (pi: ExtensionAPI) {
         }
       }
 
+      lines.push("", "  Mirror (HTML pre-step):");
+      if (config.mirrorSources.length && config.mirrorDumpFolder) {
+        lines.push(`    ${th.fg("muted", `${config.mirrorSources.length} source(s) → ${config.mirrorDumpFolder} · depth ${config.mirrorDepth} · ≤${config.mirrorMaxPages} pages · revalidate ${config.mirrorRevalidatePerRun > 0 ? `≤${config.mirrorRevalidatePerRun}/explicit run (round-robin)` : "all known pages/explicit run"} — each explicit run must CONFIRM first (Yes/No popup, No = zero network; tools/background never ask), and the server must confirm a change before any write, bg refresh never touches it · dump tracked: ${config.trackedPaths.includes(resolve(config.mirrorDumpFolder))}`)}`);
+      } else {
+        lines.push(`    ${th.fg("muted", `OFF — needs both mirrorSources (currently ${config.mirrorSources.length}) and mirrorDumpFolder (currently "${config.mirrorDumpFolder}")`)}`);
+      }
+
       lines.push("", "  " + th.bold("Tracked paths:"));
       if (config.trackedPaths.length) {
         for (const p of config.trackedPaths) lines.push("    " + th.fg("muted", p));
@@ -1509,18 +1850,26 @@ export default function (pi: ExtensionAPI) {
           config.trackedPaths.push(absPath);
           saveConfig(config);
         }
-        // Convert PDFs → TXT before indexing.
-        runPdfToTxt(absPath);
-        const files = collectFiles(absPath, undefined, config.excludePatterns);
+        // HTML mirror pre-step BEFORE the walk; a child TOOL has no notify —
+        // collect the (rare) mirror report lines and append them to the result.
+        // NO confirmRevalidate on purpose: this call site is NON-interactive
+        // (tool path) → the mirror defaults to No = zero network requests and
+        // NO popup, it only replays/auto-tracks the existing dump.
+        const mirrorNotes: string[] = [];
+        const mirrorDump = await mirrorPrepStep(config, (msg, level) =>
+          mirrorNotes.push(level && level !== "info" ? `[${level}] ${msg}` : msg));
+        // Convert PDFs → TXT before the walk (awaited: sidecars exist below).
+        await convertPdfsForBuild([absPath]);
+        let files = collectFiles(absPath, undefined, config.excludePatterns);
+        if (mirrorDump) for (const f of collectFiles(mirrorDump, undefined, config.excludePatterns)) if (!files.includes(f)) files.push(f);
         if (!files.length) return { content: [{ type: "text" as const, text: `No indexable files found in: ${params.path}` }], details: undefined };
-        // Build-aside + atomic swap: the index is written to a secondary
-        // database file first; `rag.db` is replaced only when the build is done
-        // (the previous reference file is deleted).
+        // In place: the delta is written to the live database and commits in
+        // one transaction when the build is done.
         const result = await withBuildLock("index", () =>
-          buildAndSwapIndex({ paths: files, copyExisting: true, progress: {} }),
+          buildAndSwapIndex({ paths: files, progress: {} }),
         );
         if (!ragTuiActive(ctx)) process.stderr.write(`\n`); // never open a raw line in the TUI prompt space
-        return { content: [{ type: "text" as const, text: `Indexed ${result.indexed} files (${result.chunks} chunks, embeddings generated). ${result.skipped} unchanged. ${(result.durationMs / 1000).toFixed(1)}s — built in a secondary database and swapped in atomically.` }], details: undefined };
+        return { content: [{ type: "text" as const, text: `Indexed ${result.indexed} files (${result.chunks} chunks, embeddings generated). ${result.skipped} unchanged. ${(result.durationMs / 1000).toFixed(1)}s — written in place (one transaction).${mirrorNotes.length ? ` ${mirrorNotes.join(" ")}` : ""}` }], details: undefined };
       },
     });
   } else {
@@ -1549,7 +1898,7 @@ export default function (pi: ExtensionAPI) {
     // the endpoint). EXCEPTION — a child that EXPLICITLY requested reasoning
     // this turn (pi sends top-level enable_thinking=true iff the model entry
     // declares `reasoning: true` AND the spawn passed --thinking, e.g. the
-    // grep & expand (G) researcher): pin the template-level switch ON instead, so its
+    // all-grep-full researcher): pin the template-level switch ON instead, so its
     // thinking blocks stream into the live panel. Unrequested children keep
     // the proven suppression unchanged.
     pi.on("before_provider_request", (event) => {

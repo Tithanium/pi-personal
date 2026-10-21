@@ -8,7 +8,7 @@ from a Windows 11 machine (Node v24.13.1, npm 11.21.0, PowerShell 5.1, git 2.52)
 | `harness/` | The pi program itself — npm package `@earendil-works/pi-coding-agent` **v1.3.0** + its **complete `node_modules` dependency tree** (15 047 files, ~106 MB, 78 top-level deps), incl. the `@earendil-works` scoped packages (`chord`, `pi-agent-core`, `pi-ai`, `pi-telemetry`, `pi-tui`). This is the **pristine published** 1.3.0 (no local patches — see Notes). |
 | `dot-pi/agent/` | The personal configuration (a copy of `~/.pi/agent`): skills, agents, extensions, prompts, memory files, provider/model settings |
 | `dot-pi/rag/` | **The RAG process** — `config.json` (the live `~/.pi/rag/config.json`: `ragEnabled`, `trackedPaths` → what gets **indexed**, profiles, thresholds). The index itself is rebuilt, not shipped (see [RAG](#rag--the-process-config-committed-index-rebuilt)) |
-| `dot-pi/npm-manifest/` | `package.json` + `package-lock.json` of the pi package cache `~/.pi/agent/npm/` — `npm ci` reproduces the exact dependency tree (pi packages **and** the RAG native deps) without committing the 498 MB cache |
+| `dot-pi/npm-manifest/` | `package.json` + `package-lock.json` + **`.npmrc`** (`legacy-peer-deps=true` — the flag the lock was generated under) of the pi package cache `~/.pi/agent/npm/` — `npm ci` reproduces the exact dependency tree (pi packages **and** the RAG native deps) without committing the 498 MB cache |
 
 **Portable by design**: no path in this project is hard-coded to the source user
 (`connessn`). Everything resolves relative to the installing user's profile:
@@ -25,9 +25,10 @@ the npm dependency lock **are** included.
 
 > **Re-run this save later**: the `comit_pi` subagent (in `dot-pi/agent/agents/`)
 > automates the whole save-and-push. Ask pi to "run comit_pi" / "save the pi harness"
-> and it rebuilds `harness/` + `dot-pi/agent/` from the live machine, ships the RAG
-> config + npm manifests, masks the key, checks the safety gates, and pushes to
-> `origin/main`.
+> and it rebuilds `harness/` + `dot-pi/agent/` from the live machine, refreshes the
+> RAG config + the npm manifests **including the `legacy-peer-deps` `.npmrc`**,
+> masks the key, checks the safety gates (G7/G8 cover the manifests + rag config),
+> and pushes to `origin/main`.
 
 ---
 
@@ -113,16 +114,33 @@ Test-Path $env:USERPROFILE\.pi\agent\settings.json   # expected: True (both case
 Test-Path $env:USERPROFILE\.pi\rag\config.json       # expected: True (RAG process)
 
 # ── 3) Restore the exact npm dependency cache (pi packages + RAG native deps) ─
-# dot-pi/npm-manifest/ carries package.json + package-lock.json of the cache;
-# npm ci rebuilds ~/.pi/agent/npm/node_modules at the LOCKED versions
+# dot-pi/npm-manifest/ carries package.json + package-lock.json + .npmrc of the
+# cache; npm ci rebuilds ~/.pi/agent/npm/node_modules at the LOCKED versions
 # (pi-okf, pi-tps-live, pi-observational-memory, @nehlis/pi-effort,
 #  better-sqlite3, sqlite-vec, @xenova/transformers, onnxruntime-node,
 #  pdf-parse, mammoth, turndown, sharp, ignore, pi-llama-cpp, …).
+#
+# >> THE .npmrc IS NOT OPTIONAL: the lock was generated with legacy-peer-deps=true,
+# >> so peer deps (e.g. @earendil-works/pi-coding-agent, the peer of pi-okf and
+# >> @nehlis/pi-effort) were neither installed nor written into the lock. npm's
+# >> default mode (legacy-peer-deps=false) re-validates the tree against strict
+# >> peer rules and aborts with ~100 `Missing: … from lock file` errors
+# >> (npm error code EUSAGE, exit 1) on any machine with default npm settings.
 $npmDir = "$env:USERPROFILE\.pi\agent\npm"
 New-Item -ItemType Directory -Force $npmDir | Out-Null
 Copy-Item "$env:USERPROFILE\.pi\npm-manifest\package.json"     $npmDir\ -Force
 Copy-Item "$env:USERPROFILE\.pi\npm-manifest\package-lock.json" $npmDir\ -Force
-npm ci --prefix $npmDir        # no audit noise; fails loudly if the lock is broken
+Copy-Item "$env:USERPROFILE\.pi\npm-manifest\.npmrc"            $npmDir\ -Force
+# --legacy-peer-deps is belt-and-braces (same flag as the shipped .npmrc): step 3
+# still succeeds if the .npmrc copy above was skipped or lost.
+npm ci --legacy-peer-deps --prefix $npmDir   # fails loudly if the lock is broken
+# npm 11 install-script gate: TODAY it only WARNs that better-sqlite3/sharp/
+# protobufjs have install scripts "not yet covered by allowScripts", but a future
+# npm (or strict-allow-scripts=true) turns that into a hard E/STRICTALLOWSCRIPTS
+# failure. Approving once pins the three packages' scripts in package.json
+# (skip the line if an older npm does not know `install-scripts` — it is advisory):
+npm install-scripts approve --all --prefix $npmDir
+Test-Path "$npmDir\node_modules\better-sqlite3"   # expected: True
 
 # ── 4) Recreate the pi-local-rag dependency junction + register pi packages ───
 # On the source machine extensions\pi-local-rag\node_modules is a JUNCTION into
@@ -148,6 +166,11 @@ pi install npm:@nehlis/pi-effort
 > tree, including the native modules the RAG index build needs
 > (`better-sqlite3`, `sqlite-vec`, `onnxruntime-node`). The manifests are the
 > committed half of that contract; the 498 MB `node_modules` is not committed.
+> The `.npmrc` belongs to the manifests: `npm ci` validates the lock under the
+> *current* peer-dep mode, and this lock was generated with
+> `legacy-peer-deps=true` — without the committed `.npmrc` (or the explicit
+> `--legacy-peer-deps` flag) the restore dies with ~100
+> `Missing: … from lock file` errors.
 
 ## RAG — the process (config committed, index rebuilt)
 
@@ -160,7 +183,7 @@ step 2 to `~/.pi/rag/config.json`. What is shipped vs. rebuilt:
 |---|---|---|
 | Extension code (`index.ts`, indexing chunking, search, `/rag` commands, tools) | ✅ `dot-pi/agent/extensions/pi-local-rag/` | step 2 |
 | Process config (`ragEnabled`, `ragTopK`, tracked **paths to index**, profiles) | ✅ `dot-pi/rag/config.json` | step 2 |
-| npm deps of the index build | ✅ manifests in `dot-pi/npm-manifest/` | step 3 (`npm ci`) |
+| npm deps of the index build | ✅ manifests + the `legacy-peer-deps` `.npmrc` in `dot-pi/npm-manifest/` | step 3 (`npm ci`) |
 | Dependency junction for the extension | ❌ (a link, machine-local) | step 4 |
 | Embedding model `Xenova/all-MiniLM-L6-v2` (~22 MB) | ❌ | downloaded to `~/.pi/rag-models/` on first index |
 | The index itself `~/.pi/rag/rag.db` (987 MB on the source box) | ❌ (never — GitHub caps files at 100 MB, and the index embeds the *source machine's* doc trees) | **rebuilt with `/rag index`, commands below** |
@@ -263,6 +286,22 @@ nothing of your own) → `New-Item -ItemType Directory -Force $env:USERPROFILE\.
 on `better-sqlite3`:** the junction from step 4 is missing (it is a link, never
 committed). Re-run step 4's `New-Item -ItemType Junction …`, then check
 `Test-Path "$env:USERPROFILE\.pi\agent\extensions\pi-local-rag\node_modules\better-sqlite3"`.
+
+**Troubleshooting — step 3 dies with ~100 `Missing: … from lock file` errors
+(`npm error code EUSAGE`, "package.json and package-lock.json are not in sync"):**
+the committed `.npmrc` (`legacy-peer-deps=true`) did not land next to the
+manifests. The lock was generated with peer deps neither installed nor recorded,
+so npm's default strict peer mode can never validate it. Check:
+
+```powershell
+Get-Content $env:USERPROFILE\.pi\agent\npm\.npmrc   # must print: legacy-peer-deps=true
+Copy-Item "$env:USERPROFILE\.pi\npm-manifest\.npmrc" $env:USERPROFILE\.pi\agent\npm\ -Force
+npm ci --legacy-peer-deps --prefix $env:USERPROFILE\.pi\agent\npm
+```
+
+(If even that fails, the flag is the whole fix — the one-liner is
+`npm ci --legacy-peer-deps --prefix <dir>`; `--prefix` is fine, npm reads the
+project `.npmrc` from the `--prefix` folder even when invoked from elsewhere.)
 
 ## ALAN provider — the /ALAN_connector flow (key auto-save)
 
@@ -406,8 +445,11 @@ Registered in `settings.json` (`packages` key) and installed in step 4:
 The full locked tree (those four **plus** the RAG build deps `better-sqlite3`,
 `sqlite-vec`, `@xenova/transformers`, `onnxruntime-node`, `pdf-parse`, `mammoth`,
 `turndown`, `sharp`, `ignore`, `pi-llama-cpp` and their transitive deps) is
-committed as `dot-pi/npm-manifest/{package.json,package-lock.json}` and restored
-with `npm ci` in step 3.
+committed as `dot-pi/npm-manifest/{package.json,package-lock.json,.npmrc}` and
+restored with `npm ci` in step 3. The `.npmrc` carries `legacy-peer-deps=true` —
+the mode the lock was generated under; without it `npm ci` fails with ~100
+`Missing: … from lock file` errors (verified: with the file present the restore
+exits 0, without it EUSAGE/exit 1).
 
 ## What was excluded, and why
 
@@ -417,7 +459,7 @@ with `npm ci` in step 3.
 | `auth.json`, `models-store.json` | Credential stores |
 | `models.json` apiKey (masked as `sk-REMPLACEZ_PAR_VOTRE_CLE`), the live key prefix in `VERIFIED_FACTS.md` (scrubbed), `ALAN_connector/api_config.json` | API keys — masked/scrubbed; the runtime key file is git-ignored and simply absent |
 | `*.bak*`, `models_back.json`, `*.log` | Backups and logs (globally git-ignored) |
-| `dot-pi/agent/npm/` (the 498 MB package **cache**) | Restored exactly from the committed manifests with `npm ci` (step 3) — only `package.json`/`package-lock.json` are shipped, in `dot-pi/npm-manifest/` |
+| `dot-pi/agent/npm/` (the 498 MB package **cache**) | Restored exactly from the committed manifests with `npm ci` (step 3) — only `package.json`/`package-lock.json`/`.npmrc` are shipped, in `dot-pi/npm-manifest/` (the `.npmrc` must ship: the lock was generated under `legacy-peer-deps=true`) |
 | `dot-pi/agent/extensions/pi-local-rag/node_modules` | Not a real folder on the source machine — it is a **junction** into the npm cache above; the cache would be committed twice. Recreated as a junction in step 4 |
 | `~/.pi/rag/rag.db` (987 MB index) + `~/.pi/rag-models/` (~22 MB ONNX embedding model) + the runtime cross-encoder reranker cache `pi-local-rag/research/cache/` (87 MB) | The index embeds the source user's doc trees AND blows past GitHub's 100 MB per-file cap — it is rebuilt with `/rag index` / `/rag rebuild` (step 5b); the embedding model is re-downloaded on first use; the reranker cache is git-ignored by the extension's own `.gitignore` ("re-downloadable via `research/download-reranker.mjs`" — its two frozen `tests/` bench copies are already tracked). The **RAG process** (extension + `config.json` + dep lock) *is* committed |
 
@@ -450,8 +492,9 @@ with `npm ci` in step 3.
   `$env:USERPROFILE\.pi\agent\settings.json` to any provider you have access to
   (e.g. after `pi login`), or edit/replace the `alan` entry in `models.json`.
 - **Update cycle from this repo**: the `comit_pi` subagent does the whole job
-  (rebuild `harness/` + `dot-pi/agent/`, ship the RAG config + npm manifests,
-  mask the key, run the gates, push). Manually it is: change something in the
+  (rebuild `harness/` + `dot-pi/agent/`, refresh `dot-pi/rag/config.json` and
+  `dot-pi/npm-manifest/{package.json,package-lock.json,.npmrc}`, mask the key,
+  run the gates G1-G8, push). Manually it is: change something in the
   live `~/.pi/agent/` or upgrade pi → ask pi to run `comit_pi`. The repo is
   **private** — keep it that way; it carries private configuration even though
   it holds no live keys.

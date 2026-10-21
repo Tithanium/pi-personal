@@ -34,10 +34,10 @@
  *       (variant: <method name>, exactly how index.ts dispatches), the grep
  *       methods → runSubprocessGrep (no model/ragModel/thinkingLevel override →
  *       production-default resolution); timeout 300 000 ms — with TWO
- *       G-family cells threading the production variant through to
+ *       two cells threading the production variant through to
  *       buildGrepSystemPrompt(trackedPaths, variant) exactly like index.ts's
  *       `variant: dispatch.profile`:
- *         · REFERENCE profile `all-grep-full`: global cap removal (2026-10-18) +
+ *         · REFERENCE profile `all-grep-full`: global cap removal +
  *           completeness-first annex, 600 000 ms budget (stall = the
  *           production formula at that timeout: min(120_000, max(45_000,
  *           floor(600_000/4))) = 120_000 ms; production: the hook's 900 s
@@ -50,7 +50,7 @@
  *           VECTOR MODE annex, standard 300 000 ms budget (stall = the
  *           production formula at that timeout = 75 000 ms), variant AND
  *           tools recorded in the row.
- *       Every other variant value stays byte-identical classic G dispatch.
+ *       Every other variant value stays byte-identical to the default dispatch.
  *       Appends ONE JSON
  *       line per pair to method-scores/results.jsonl (append-only resume:
  *       pairs already recorded ok:true are skipped — UNLESS `--rerun` is
@@ -156,8 +156,8 @@ const REPORT_PATH = join(RESULTS_DIR, "REPORT.md");
 const RUN_TIMEOUT_MS = 300_000; // spec hard cap for both run entries —
 // every run cell EXCEPT the all-grep-full reference row
 const FULL_RUN_TIMEOUT_MS = 600_000; // all-grep-full budget only (production: the hook's 900 s)
-const FULL_VARIANT = "all-grep-full"; // the ONLY variant that changes the G budget
-const VECTOR_VARIANT = "grep-vector";  // 8th profile: G dispatch variant → VECTOR_TOOLS + VECTOR MODE annex (300 000 ms budget kept)
+const FULL_VARIANT = "all-grep-full"; // the ONLY variant that changes the researcher budget
+const VECTOR_VARIANT = "grep-vector";  // 8th profile: variant → VECTOR_TOOLS + VECTOR MODE annex (300 000 ms budget)
 const JUDGE_TIMEOUT_MS = 600_000;
 // The judge is a file-reading round now (descriptor + up to 8 payload reads +
 // scoring) — the local model exceeded 180 000 ms on the big questions (4 qids
@@ -166,9 +166,9 @@ const JUDGE_TIMEOUT_MS = 600_000;
 // 90 s stall guard covers it, well under the 600 s cap.
 const JUDGE_STALL_MS = 90_000;
 
-// G-family stall (subprocessGrep.ts production formula at the CELL's budget):
+// Research stall (subprocessGrep.ts production formula at the CELL's budget):
 // all-grep-full: min(120_000, max(45_000, floor(600_000/4))) = 120_000;
-// grep-vector / classic G: min(120_000, max(45_000, floor(300_000/4))) = 75_000.
+// grep-vector / 300 000 ms cells: min(120_000, max(45_000, floor(300_000/4))) = 75_000.
 const stallFor = (timeoutMs) => Math.min(120_000, Math.max(45_000, Math.floor(timeoutMs / 4)));
 
 // ── v2 run-phase semantics (resume + pacing) ─────────────────────────────────

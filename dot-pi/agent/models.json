@@ -54,7 +54,6 @@
         {
           "id": "qwen-3.8-27b",
           "name": "ARES/qwen-3.8-27b  (qwen-3.8-27b) (256k)",
-          "reasoning": true,
           "contextWindow": 262144,
           "maxTokens": 32768
         },
@@ -66,8 +65,8 @@
         },
         {
           "id": "gemma-4-31b",
-          "name": "ARES/gemma-4-31b  (gemma-4-31b) (21.1k)",
-          "contextWindow": 21600,
+          "name": "ARES/gemma-4-31b  (gemma-4-31b) (155.8k)",
+          "contextWindow": 159488,
           "maxTokens": 32768
         },
         {
@@ -97,7 +96,6 @@
         {
           "id": "mimo-v26-flash-mopd",
           "name": "mimo-v26-flash-mopd (256k)",
-          "reasoning": true,
           "contextWindow": 262144,
           "maxTokens": 32768
         }

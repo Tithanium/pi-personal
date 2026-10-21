@@ -1,14 +1,15 @@
 /**
  * okfCreation.ts — the NON-BLOCKING "okf-creation" writer.
  *
- * After a corpus research run with a substantive payload — a GREP-AND-EXPAND
- * (G) run, or an `okf-agent` RELAY run whose payload is the grep-all-rag
+ * After a corpus research run with a substantive payload — an all-grep-full
+ * run, or an `okf-agent` RELAY run whose payload is the grep-all-rag
  * researcher's answer relayed verbatim — a DETACHED child may enrich the OKF
  * knowledge bundle(s) under the tracked paths with GENUINELY-NEW findings
  * (delta-only capture — the child mission is inlined in buildOkfCreationTask
  * below). The feature is toggled by `/rag okf creation on|off`
  * (config.ragOkfCreation, default true) and BOTH call sites are
- * FIRE-AND-FORGET — the index.ts G arm and the subprocessOkf.ts RELAY arm:
+ * FIRE-AND-FORGET — the index.ts all-grep-full arm and the
+ * subprocessOkf.ts RELAY arm:
  *
  *   - startDetachedOkfCreation is SYNCHRONOUS — zero `await` anywhere on the
  *     before_agent_start hook's path; the hook never injects anything of ours,
@@ -20,6 +21,12 @@
  *     READ failure never throws — it silently DISABLES the throttles
  *     (best-effort: a broken ledger must not block the enrichment);
  *   - every ledger write is wrapped — the writer NEVER throws into the hook;
+ *   - EVERY gate refusal (profile / floors / throttles / latch) is recorded
+ *     in the ledger as an AUDIT row (`skip: true`, note `skipped: …`) so a
+ *     session that produced NO writer run is explainable after the fact (a
+ *     silent gate miss must never leave zero trace anywhere);
+ *     audit rows are filtered out of every throttle read — they record
+ *     history, they never block a later run;
  *   - RECURSION PROTECTION is inherited, not rebuilt: spawnRagSubagent always
  *     spawns the child with env PI_RAG_SUBAGENT=1, and index.ts registers the
  *     before_agent_start hook only when that env is unset (isSubagentProcess
@@ -41,10 +48,9 @@ import { allocateRagTmpFile, spawnRagSubagent, type RagQueryAgent, type RagSubag
 // ─── throttle constants ──────────────────────────────────────────────────────
 
 /**
- * Profile WHITELIST — the profiles whose runs may launch the writer (2026-10-19
- * extension, user request: "the same process when only the grep-all-rag agent
- * is used"):
- *   - "all-grep-full" / "grep-vector" — the index.ts G arm (researcher runs);
+ * Profile WHITELIST — the profiles whose runs may launch the writer:
+ *   - "all-grep-full" — the index.ts all-grep-full arm
+ *     (researcher runs);
  *   - "okf-agent" — ONLY the subprocessOkf.ts RELAY arm (plan.kind !== "run",
  *     the fallback branch whose payload is the grep-all-rag researcher's answer
  *     relayed verbatim). The `okf-agent` WIKI funnel branch and `okf-wiki` never
@@ -53,7 +59,6 @@ import { allocateRagTmpFile, spawnRagSubagent, type RagQueryAgent, type RagSubag
  */
 export const OKF_CREATE_PROFILES: ReadonlySet<string> = new Set([
   "all-grep-full",
-  "grep-vector",
   "okf-agent",
 ]);
 
@@ -69,7 +74,10 @@ export const OKF_CREATE_HASH_TTL_MS = 24 * 3600_000;
 /** Minimum payload size worth enriching (bytes, UTF-8). */
 export const OKF_CREATE_MIN_BYTES = 800;
 
-/** Minimum number of `file:line` cite lines in the payload. */
+/** Minimum number of `file:line` cites in the payload — total OCCURRENCES
+ *  (`text.match`, global), NOT cite-bearing LINES: a dense markdown answer
+ *  packs many `file.ext:line` cites into a single line, and every cite on that
+ *  line must count toward the floor. */
 export const OKF_CREATE_MIN_CITES = 5;
 
 /** Child hard timeout — deliberately NOT ragSubagentHookTimeoutMs (the hook's
@@ -104,8 +112,9 @@ export interface OkfCreationLedgerEntry {
   ok: boolean;
   tokensIn: number;
   tokensOut: number;
-  note: string;        // "start" | "done" | "done NO-OP" | failure reason
+  note: string;          // "start" | "done" | "done NO-OP" | "skipped: …" | failure reason
   agentEnd?: boolean;  // completion rows only — child reached agent_end
+  skip?: boolean;      // audit row (gate/latch refused) — NEVER a throttle row
 }
 
 /**
@@ -121,6 +130,8 @@ export function appendLedger(entry: {
   tokensIn?: number;
   tokensOut?: number;
   agentEnd?: boolean;
+  /** Audit refusal (gate or latch) — filtered out of every throttle read. */
+  skip?: boolean;
 }): void {
   const row: OkfCreationLedgerEntry = {
     ts: new Date().toISOString(),
@@ -133,6 +144,7 @@ export function appendLedger(entry: {
     note: entry.note,
   };
   if (entry.agentEnd !== undefined) row.agentEnd = entry.agentEnd;
+  if (entry.skip !== undefined) row.skip = entry.skip;
   try {
     appendFileSync(joinRagDir(OKF_CREATE_LEDGER), `${JSON.stringify(row)}\n`, "utf-8");
   } catch (err) {
@@ -151,6 +163,8 @@ function joinRagDir(name: string): string {
  * shouldRunOkfCreation means the throttles are simply SKIPPED (best-effort
  * throttling: a broken ledger must never block enrichment and never throw).
  * Malformed lines are skipped individually.
+ * NOTE: audit rows (`skip: true`) are returned too — the CALLER (the gate)
+ * filters them out of the throttle reads; `appendLedger` never filters.
  */
 function readLedgerSafe(): OkfCreationLedgerEntry[] {
   try {
@@ -176,9 +190,14 @@ function sha256Hex(text: string): string {
 
 // ─── the PURE gate ───────────────────────────────────────────────────────────
 
-/** `file:line` cite detector (line-wise count). Requires a dot-extension
- *  before the colon so `localhost:8080` never counts as a cite. */
+/** `file:line` cite detector, line-wise (diagnostics in the refusal `why`).
+ *  Requires a dot-extension before the colon so `localhost:8080` never
+ *  counts as a cite. Non-global = stateless `.test`. */
 const CITE_RE = /[\w./\\-]+\.[A-Za-z0-9]+:\d+/;
+
+/** Global twin of CITE_RE used to count cite OCCURRENCES (the floor). Kept
+ *  separate so CITE_RE.test stays stateless (a /g regex carries `lastIndex`). */
+const CITE_G_RE = /[\w./\\-]+\.[A-Za-z0-9]+:\d+/g;
 
 /**
  * shouldRunOkfCreation — THE pure gate of the okf-creation writer. Pure with
@@ -186,10 +205,11 @@ const CITE_RE = /[\w./\\-]+\.[A-Za-z0-9]+:\d+/;
  * wrapped: any error ⇒ throttles ALLOW). Checks, in order:
  *
  *   1. profile ∈ OKF_CREATE_PROFILES;
- *   2. the G run was ok;
+ *   2. the research run was ok;
  *   3. the payload is non-empty;
  *   4. the payload is ≥ OKF_CREATE_MIN_BYTES bytes (UTF-8);
- *   5. ≥ OKF_CREATE_MIN_CITES payload LINES carry a `file:line` cite;
+ *   5. the payload carries ≥ OKF_CREATE_MIN_CITES `file:line` cites (counted
+ *      as OCCURRENCES — a dense line holding six cites contributes six);
  *   6. the LAST ledger entry is older than OKF_CREATE_MIN_INTERVAL_MS;
  *   7. this payload's sha256 was not seen in the ledger within
  *      OKF_CREATE_HASH_TTL_MS.
@@ -212,11 +232,17 @@ export function shouldRunOkfCreation(
   if (bytes < OKF_CREATE_MIN_BYTES) {
     return { run: false, why: `payload ${bytes} B < ${OKF_CREATE_MIN_BYTES} B` };
   }
-  const cites = text.split("\n").filter((line) => CITE_RE.test(line)).length;
+  const citeLines = text.split("\n").filter((line) => CITE_RE.test(line)).length;
+  const cites = text.match(CITE_G_RE)?.length ?? 0;
   if (cites < OKF_CREATE_MIN_CITES) {
-    return { run: false, why: `only ${cites} file:line cite line(s) < ${OKF_CREATE_MIN_CITES}` };
+    return {
+      run: false,
+      why: `only ${cites} file:line cite(s) on ${citeLines} cite line(s) < ${OKF_CREATE_MIN_CITES}`,
+    };
   }
-  const rows = readLedgerSafe(); // never throws — error ⇒ [] ⇒ throttles allowed
+  // Audit rows are EXCLUDED: a recorded refusal is history, not a writer run —
+  // it must never start the 30 min min-interval clock nor satisfy the hash TTL.
+  const rows = readLedgerSafe().filter((r) => !r.skip); // never throws — error ⇒ [] ⇒ throttles allowed
   if (rows.length) {
     const last = rows[rows.length - 1];
     const lastTs = Date.parse(String(last?.ts ?? ""));
@@ -348,12 +374,14 @@ export function okfCreationInFlight(): boolean {
 
 /**
  * startDetachedOkfCreation — SYNCHRONOUS entry with TWO call sites, identical
- * contract: the index.ts G arm after runSubprocessGrep, and (since 2026-10-19)
- * the subprocessOkf.ts `okf-agent` RELAY arm after runVisibleSubagent (the
+ * contract: the index.ts all-grep-full arm after runSubprocessGrep, and the
+ * subprocessOkf.ts `okf-agent` RELAY arm after runVisibleSubagent (the
  * grep-all-rag fallback). Contract:
  *
  *   - consults shouldRunOkfCreation; on `{run:false}` returns immediately
- *     (one stderr line with `why` — no UI, no ledger row);
+ *     (no UI, nothing spawned) AFTER appending an AUDIT-only ledger row
+ *     (`skip: true`, note `skipped: <why>` — filtered out of every throttle
+ *     read, so the refusal is traceable without blocking a later run);
  *   - refuses while a previous writer child is in flight (latch);
  *   - appends the `start` ledger row BEFORE spawning, the completion row
  *     AFTER the child ends (ok/tokens/agentEnd), both into
@@ -374,7 +402,7 @@ export function startDetachedOkfCreation(opts: {
   trackedPaths: string[];
   profile: string;
   ctx: ExtensionContext;
-  /** The G run's ok flag (defaults true when omitted). */
+  /** The research run's ok flag (defaults true when omitted). */
   ok?: boolean;
   /** Child timeout (defaults OKF_CREATE_TIMEOUT_MS = 240 000 ms). */
   timeoutMs?: number;
@@ -389,13 +417,30 @@ export function startDetachedOkfCreation(opts: {
     return;
   }
   if (!verdict.run) {
-    // TUI: SILENT (ragQuiet) — the ESC-abort line ("G run not ok") used to
-    // paint INTO THE PROMPT SPACE here; the footer already carries the hook
-    // outcome (ragFooter — "nothing injected … escaped").
+    // AUDIT row FIRST (best-effort, never throws): a session whose writer
+    // never ran must be explainable from the ledger alone — every gate
+    // refusal leaves its `skipped:` row.
+    appendLedger({
+      ok: false,
+      note: `skipped: ${verdict.why}`,
+      profile: opts.profile,
+      hash: sha256Hex(opts.payload ?? ""),
+      skip: true,
+    });
+    // TUI: SILENT (ragQuiet) — the footer already carries the hook outcome
+    // (ragFooter — "nothing injected … escaped"). The ledger row above
+    // is the durable trace.
     ragQuiet(opts.ctx, `[rag] okf-creation skipped: ${verdict.why}`);
     return;
   }
   if (inFlight) {
+    appendLedger({
+      ok: false,
+      note: "skipped: previous writer child still in flight",
+      profile: opts.profile,
+      hash: sha256Hex(opts.payload ?? ""),
+      skip: true,
+    });
     ragQuiet(opts.ctx, `[rag] okf-creation skipped: previous writer child still in flight`);
     return;
   }

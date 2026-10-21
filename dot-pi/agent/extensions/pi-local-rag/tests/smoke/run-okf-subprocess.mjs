@@ -21,20 +21,20 @@
  *   4. payload freshness header (D4) — bundle path + index.md/log.md
  *      mtime dates, multi-bundle join, missing file tolerated;
  *   5. dispatch mapping (D5) — the EXPORTED pure effectiveSubprocess():
- *      okf-wiki / okf-agent → "Okf" (wins over ragSubprocess), all-grep-full → ragSubprocess,
- *      grep-vector → ragSubprocess (grep5 REMOVED from the picker — fair-
- *      comparison pass); fresh-config default = okf-agent (an Okf-family
- *      surprises), asserted HERMETICALLY in a temp PI_RAG_DIR (the live
- *      ~/.pi/rag/config.json is never read) + the shared effectiveFrom()
+ *      okf-wiki / okf-agent → "Okf" (wins over ragSubprocess), all-grep-full →
+ *      the stored ragSubprocess process, unknown names → the default process;
+ *      fresh-config default = okf-agent
+ *      (an Okf-family member), asserted HERMETICALLY in a temp PI_RAG_DIR (the
+ *      live ~/.pi/rag/config.json is never read) + the shared effectiveFrom()
  *      reader (null-ragSubprocess parity between hook and status);
  *   6. contract surface — agents/okf-wiki-rag.md loads (frontmatter tools ==
  *      the runtime OKF_TOOLS — read,grep,find,ls, NO bash — no
  *      write/edit/okf_*), prompt/task builders carry the funnel + UNRELATED +
- *      the NO SIZE LIMIT payload line (uncapped fair-comparison pass 2026-10-18)
+ *      the NO SIZE LIMIT payload line (payloadMaxBytes 0 = UNCAPPED)
  *      + the header + the ESCAPED fence, and index.ts/
  *      config.ts source scans pin the REAL wiring (dispatch order,
  *      effective-before-gate + logged dormant edge, truthful
- *      status tag, stale TODO/"unchanged for now" strings GONE);
+ *      status tag, no stale TODO markers);
  *   7. payload budget — capOkfPayload both sides (under =
  *      untouched, over = truncated + marker + note + UTF-8-safe boundary);
  *   8. bundle index scan cap — oversized index.md never read on
@@ -44,11 +44,10 @@
  *      in-topic dominant ≥ 10, unrelated_cooking total < 10 (+ the full
  *      min-in-topic / max-unrelated printout); graceful SKIP line when the
  *      bundles or tests/ab2/questions.json are absent.
- *  10. APPENDED injection options (2026-10-17, append-only picker list) — the
- *      OKF_VARIANT_PROFILES family (okf-wiki, okf-agent — okf-only / okf-inline
- *      REMOVED 2026-10-18), the OKF_VARIANTS registry (labels, tools,
- *      payloadMaxBytes 0 = UNCAPPED on EVERY row — fair-comparison pass
- *      2026-10-18, resolveOkfVariant fallback), the variant prompt
+ *  10. Injection options (append-only picker list) — the
+ *      OKF_VARIANT_PROFILES family (okf-wiki, okf-agent), the OKF_VARIANTS
+ *      registry (labels, tools, payloadMaxBytes 0 = UNCAPPED on every row,
+ *      resolveOkfVariant fallback), the variant prompt
  *      builders' contracts, the deterministic wiki shortlist fixture (TF-IDF
  *      ranking, description capture, zero-overlap → [], determinism, fold
  *      parity), the identity .md files and the index.ts variant wiring.
@@ -296,49 +295,46 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
 // ── 5. dispatch mapping (D5) ─────────────────────────────────────────────────
 {
   check("dispatch: REMOVED raw names never force Okf (okf-only / okf-inline left the family)",
-    effectiveSubprocess("okf-only", "A") === "G" &&   // legacy A → silent-pass family, normalized to G
-    effectiveSubprocess("okf-inline", "S") === "S");
+    effectiveSubprocess("okf-only", "unknown-name") === "all-grep-full" &&   // unknown stored name → default process
+    effectiveSubprocess("okf-inline", "smoke") === "smoke");
   check("dispatch: okf-wiki WINS over any ragSubprocess value (profile precedence)",
-    effectiveSubprocess("okf-wiki", "A") === "Okf" &&
-    effectiveSubprocess("okf-wiki", "EF") === "Okf" &&
-    effectiveSubprocess("okf-wiki", "S") === "Okf");
-  check("dispatch: all-grep-full → ragSubprocess (G-family keeps the configured process; stored d is an accepted alias of G)",
-    effectiveSubprocess("all-grep-full", "D") === "G" &&
-    effectiveSubprocess("all-grep-full", "G") === "G");
+    effectiveSubprocess("okf-wiki", "all-grep-full") === "Okf" &&
+    effectiveSubprocess("okf-wiki", "smoke") === "Okf");
+  check("dispatch: all-grep-full → the stored process (non-Okf profiles keep ragSubprocess)",
+    effectiveSubprocess("all-grep-full", "all-grep-full") === "all-grep-full" &&
+    effectiveSubprocess("all-grep-full", "smoke") === "smoke");
 
-  // Consolidation 2026-10-18: the Okf family is EXACTLY okf-wiki + okf-agent
-  // (okf-only / okf-inline rows removed from picker + registry).
+  // The Okf family is EXACTLY okf-wiki + okf-agent.
   check("dispatch: okf-wiki / okf-agent → Okf (family wins over ragSubprocess)",
-    effectiveSubprocess("okf-wiki", "D") === "Okf" &&
-    effectiveSubprocess("okf-agent", "S") === "Okf" &&
-    effectiveSubprocess("okf-agent", "A") === "Okf");
+    effectiveSubprocess("okf-wiki", "all-grep-full") === "Okf" &&
+    effectiveSubprocess("okf-agent", "smoke") === "Okf" &&
+    effectiveSubprocess("okf-agent", "bogus") === "Okf");
   // Spec pin (a) — the okf-agent ROUTER joins the family on both readers.
   check("dispatch: okf-agent → Okf (router profile joins the Okf family)",
-    effectiveSubprocess("okf-agent", "D") === "Okf" &&
-    effectiveSubprocess("okf-agent", "S") === "Okf" &&
+    effectiveSubprocess("okf-agent", "all-grep-full") === "Okf" &&
+    effectiveSubprocess("okf-agent", "smoke") === "Okf" &&
     effectiveFrom({ ragProfile: "okf-agent", ragSubprocess: null }).effective === "Okf");
   check("shared reader: both LIVE Okf profiles → Okf on hook AND status (single source)",
-    effectiveFrom({ ragProfile: "okf-wiki", ragSubprocess: "D" }).effective === "Okf" &&
+    effectiveFrom({ ragProfile: "okf-wiki", ragSubprocess: "smoke" }).effective === "Okf" &&
     effectiveFrom({ ragProfile: "okf-agent", ragSubprocess: null }).effective === "Okf");
-  // PICKER CLEANUP 2026-10-18: the all-grep row is GONE — the picker holds the
-  // 4 rows [okf-wiki, okf-agent, all-grep-full, grep-vector]; [1] is the
-  // okf-agent router (still DEFAULT_RAG_PROFILE).
-  check("picker: exactly 4 rows in order (okf-wiki, okf-agent, all-grep-full, grep-vector); [1] = okf-agent",
+  // The picker holds the 3 rows [okf-wiki, okf-agent, all-grep-full];
+  // [1] is the okf-agent router (DEFAULT_RAG_PROFILE).
+  check("picker: exactly 3 rows in order (okf-wiki, okf-agent, all-grep-full); [1] = okf-agent",
     RAG_PROFILES[0].name === "okf-wiki" && RAG_PROFILES[1].name === "okf-agent" &&
-    RAG_PROFILES[2].name === "all-grep-full" && RAG_PROFILES[3].name === "grep-vector" &&
-    RAG_PROFILES.length === 4 &&
+    RAG_PROFILES[2].name === "all-grep-full" && !RAG_PROFILES.some((p) => p.name === "grep-vector") &&
+    RAG_PROFILES.length === 3 &&
     DEFAULT_RAG_PROFILE === "okf-agent");
 
   // ONE shared reader: the hook dispatch and the /rag
   // status row both derive through effectiveFrom(config) (profile-normalize +
-  // normalizeRagSubprocess back-compat + effectiveSubprocess), so a hand-edited
-  // `"ragSubprocess": null` can never show status `null` vs hook "G" (the
-  // normalized default).
+  // normalizeRagSubprocess validation + effectiveSubprocess), so a hand-edited
+  // `"ragSubprocess": null` can never show status `null` vs the hook's
+  // default process.
   check("shared reader: okf-wiki wins for BOTH hook and status (single source)",
-    effectiveFrom({ ragProfile: "okf-wiki", ragSubprocess: "D" }).effective === "Okf" &&
-    effectiveFrom({ ragProfile: "all-grep-full", ragSubprocess: "D" }).effective === "G");
-  check("shared reader: hand-edited ragSubprocess null → \"G\" on both sites (no null/G divergence)",
-    effectiveFrom({ ragProfile: "all-grep-full", ragSubprocess: null }).effective === "G" &&
+    effectiveFrom({ ragProfile: "okf-wiki", ragSubprocess: "smoke" }).effective === "Okf" &&
+    effectiveFrom({ ragProfile: "all-grep-full", ragSubprocess: "smoke" }).effective === "smoke");
+  check("shared reader: hand-edited ragSubprocess null → \"all-grep-full\" on both sites (no null/default divergence)",
+    effectiveFrom({ ragProfile: "all-grep-full", ragSubprocess: null }).effective === "all-grep-full" &&
     effectiveFrom({ ragProfile: "okf-wiki", ragSubprocess: null }).effective === "Okf",
     JSON.stringify(effectiveFrom({ ragProfile: "all-grep-full", ragSubprocess: null })));
 
@@ -354,71 +350,66 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
     cfg.ragProfile === defaultConfig().ragProfile &&
     effectiveSubprocess(normalizeRagProfile(cfg.ragProfile).profile, cfg.ragSubprocess) === "Okf",
     JSON.stringify({ ragProfile: cfg.ragProfile, ragSubprocess: cfg.ragSubprocess }));
-  check("RAG_PROFILES = the 4-row picker list (exact order — okf-only/okf-inline/all-grep rows REMOVED)",
+  check("RAG_PROFILES = the 3-row picker list (exact order)",
     JSON.stringify(RAG_PROFILES.map((p) => p.name)) ===
-    JSON.stringify(["okf-wiki", "okf-agent", "all-grep-full", "grep-vector"]),
+    JSON.stringify(["okf-wiki", "okf-agent", "all-grep-full"]),
     JSON.stringify(RAG_PROFILES));
   // Spec pin (c) — appended rows must live at the END (append-only contract).
-  check("append-only: okf-agent + all-grep-full + grep-vector rows pinned at the END (labels)",
-    RAG_PROFILES[RAG_PROFILES.length - 3].name === "okf-agent" &&
-    RAG_PROFILES[RAG_PROFILES.length - 3].label === "Okf agent - router: wiki first + grep fallback [78%/99% · 1.7m/4.1m · 65k/120k]" &&
-    RAG_PROFILES[RAG_PROFILES.length - 2].name === "all-grep-full" &&
-    RAG_PROFILES[RAG_PROFILES.length - 2].label === "All greps full - no cap, completeness first [99% · 4.1m · 120k]" &&
-    RAG_PROFILES[RAG_PROFILES.length - 1].name === "grep-vector" &&
-    RAG_PROFILES[RAG_PROFILES.length - 1].label === "Grep + rag vector - hybrid DB search [88% · 2.6m · 98k]",
-    JSON.stringify(RAG_PROFILES.slice(-3)));
+  check("append-only: okf-agent + all-grep-full rows pinned at the END (labels)",
+    RAG_PROFILES[RAG_PROFILES.length - 2].name === "okf-agent" &&
+    RAG_PROFILES[RAG_PROFILES.length - 2].label === "Okf agent - router: wiki first + grep fallback [78%/99% · 1.7m/4.1m · 65k/120k]" &&
+    RAG_PROFILES[RAG_PROFILES.length - 1].name === "all-grep-full" &&
+    RAG_PROFILES[RAG_PROFILES.length - 1].label === "All greps full - no cap, completeness first [99% · 4.1m · 120k]",
+    JSON.stringify(RAG_PROFILES.slice(-2)));
   check("live Okf profiles normalize WITHOUT fallback (membership-based validation, any case)",
     normalizeRagProfile("okf-wiki").profile === "okf-wiki" && normalizeRagProfile("okf-wiki").fellBack === false &&
     normalizeRagProfile("OKF-AGENT").profile === "okf-agent" && normalizeRagProfile("OKF-AGENT").fellBack === false &&
     OKF_VARIANT_PROFILES.has("okf-wiki") && OKF_VARIANT_PROFILES.has("okf-agent") &&
     !OKF_VARIANT_PROFILES.has("okf-inline") && !OKF_VARIANT_PROFILES.has("okf-only"),
     JSON.stringify([...OKF_VARIANT_PROFILES]));
-  // Removed names are INVALID stored values now: ONE fallback (fellBack=true)
-  // to the okf-agent DEFAULT — whose dispatch path is "Okf" — never a silent
-  // pass and never a throw (semantics converted with the row removal).
-  check("removed profiles: okf-only / okf-inline → DEFAULT okf-agent + fellBack, effective = Okf",
+  // Names outside RAG_PROFILES are INVALID stored values: ONE fallback
+  // (fellBack=true) to the okf-agent DEFAULT — whose dispatch path is "Okf"
+  // — never a silent pass and never a throw.
+  check("non-live names: okf-only / okf-inline → DEFAULT okf-agent + fellBack, effective = Okf",
     ["okf-only", "okf-inline"].every((n) =>
       normalizeRagProfile(n).profile === DEFAULT_RAG_PROFILE &&
       normalizeRagProfile(n).fellBack === true &&
-      effectiveSubprocess(normalizeRagProfile(n).profile, "D") === "Okf"),
+      effectiveSubprocess(normalizeRagProfile(n).profile, "bogus") === "Okf"),
     JSON.stringify([normalizeRagProfile("okf-only"), normalizeRagProfile("okf-inline")]));
-  // all-grep-full / grep-vector are G-FAMILY profiles: NOT Okf-owned, normalize
-  // without fallback, and effectiveSubprocess routes them to ragSubprocess.
-  check("all-grep-full + grep-vector: G-family, normalize, dispatch to ragSubprocess; VECTOR belt correct",
+  // all-grep-full is the ONLY non-Okf profile: NOT Okf-owned, normalizes
+  // without fallback, and effectiveSubprocess routes it to the stored
+  // ragSubprocess process. A stored "grep-vector" is an unknown name → DEFAULT.
+  check("all-grep-full: non-Okf, normalizes, dispatches to ragSubprocess; stored grep-vector unknown → DEFAULT",
     !OKF_VARIANT_PROFILES.has("all-grep-full") && !OKF_VARIANT_PROFILES.has("grep-vector") &&
     normalizeRagProfile("ALL-GREP-FULL").profile === "all-grep-full" &&
     normalizeRagProfile("ALL-GREP-FULL").fellBack === false &&
-    normalizeRagProfile("GREP-VECTOR").profile === "grep-vector" &&
-    normalizeRagProfile("GREP-VECTOR").fellBack === false &&
-    effectiveSubprocess("all-grep-full", "D") === "G" &&
-    effectiveSubprocess("all-grep-full", "S") === "S" &&
-    effectiveSubprocess("grep-vector", "D") === "G" &&
-    effectiveSubprocess("grep-vector", "S") === "S",
+    normalizeRagProfile("GREP-VECTOR").profile === DEFAULT_RAG_PROFILE &&
+    normalizeRagProfile("GREP-VECTOR").fellBack === true &&
+    effectiveSubprocess("all-grep-full", "all-grep-full") === "all-grep-full" &&
+    effectiveSubprocess("all-grep-full", "smoke") === "smoke",
     JSON.stringify({
       normalizeFull: normalizeRagProfile("ALL-GREP-FULL"),
       normalizeVec: normalizeRagProfile("GREP-VECTOR"),
-      eff: [effectiveSubprocess("all-grep-full", "D"), effectiveSubprocess("grep-vector", "D")],
     }));
-  // grep-vector tool belt: rag_query/rag_expand ADDED, classic G belt unchanged.
-  check("grepToolsForVariant: grep-vector → read,grep,find,ls,bash,rag_query,rag_expand; others → classic GREP_TOOLS",
-    grepToolsForVariant("grep-vector").join(",") === "read,grep,find,ls,bash,rag_query,rag_expand" &&
-    grepToolsForVariant("all-grep-full").join(",") === "read,grep,find,ls,bash" &&
-    grepToolsForVariant("all-grep").join(",") === "read,grep,find,ls,bash" &&
-    grepToolsForVariant(undefined).join(",") === "read,grep,find,ls,bash" &&
+  // SINGLE UNBOUNDED research variant: ONE tool belt (raw grep/read/bash +
+  // rag enrichment) and BOTH annexes for EVERY variant.
+  const RESEARCH_BELT = "read,grep,find,ls,bash,rag_query,rag_expand";
+  check("grepToolsForVariant: ONE belt for every variant → rag_query/rag_expand always included",
+    ["grep-vector", "all-grep-full", "all-grep", "", undefined, "bogus"].every((v) =>
+      grepToolsForVariant(v).join(",") === RESEARCH_BELT) &&
+    VECTOR_TOOLS.join(",") === RESEARCH_BELT &&
     VECTOR_TOOLS.length === GREP_TOOLS.length + 2,
-    JSON.stringify({ vec: VECTOR_TOOLS, classic: GREP_TOOLS }));
-  // Prompt annexes: VECTOR/FULL only for their own variant, never classic.
-  check("buildGrepSystemPrompt annex isolation: VECTOR MODE / FULL MODE only on their variant",
-    buildGrepSystemPrompt([DIR_A], "grep-vector").includes("VECTOR MODE") &&
-    buildGrepSystemPrompt([DIR_A], "grep-vector").includes("rag_query") &&
-    buildGrepSystemPrompt([DIR_A], "grep-vector").includes("NO SIZE LIMIT") &&
-    !buildGrepSystemPrompt([DIR_A], "grep-vector").includes("FULL MODE") &&
-    buildGrepSystemPrompt([DIR_A], "all-grep-full").includes("FULL MODE") &&
-    !buildGrepSystemPrompt([DIR_A], "all-grep-full").includes("VECTOR MODE") &&
-    !buildGrepSystemPrompt([DIR_A], "all-grep-full").includes("rag_query") &&
-    !buildGrepSystemPrompt([DIR_A]).includes("FULL MODE") &&
-    !buildGrepSystemPrompt([DIR_A]).includes("VECTOR MODE") &&
-    buildGrepSystemPrompt([DIR_A]).includes("NO SIZE LIMIT"),
+    JSON.stringify({ belt: grepToolsForVariant(undefined), subset: GREP_TOOLS }));
+  // Prompt: FULL MODE + VECTOR MODE + NO SIZE LIMIT always; the rag_*
+  // prohibition must be ABSENT (enrichment is the contract).
+  check("buildGrepSystemPrompt: single unbounded variant — FULL MODE + VECTOR MODE + NO SIZE LIMIT for EVERY variant, no rag_* prohibition",
+    ["grep-vector", "all-grep-full", "all-grep", undefined].every((v) => {
+      const p = buildGrepSystemPrompt([DIR_A], v);
+      return p.includes("FULL MODE") && p.includes("VECTOR MODE") &&
+        p.includes("rag_query") && p.includes("NO SIZE LIMIT");
+    }) &&
+    !buildGrepSystemPrompt([DIR_A]).includes("Do NOT use any rag_* tool") &&
+    !buildGrepSystemPrompt([DIR_A]).includes("NO retrieval/RAG tools"),
     JSON.stringify({
       classic: buildGrepSystemPrompt([DIR_A]).length,
       vec: buildGrepSystemPrompt([DIR_A], "grep-vector").length,
@@ -436,10 +427,10 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
   }
   if (agent) {
     const tools = agent.tools.join(",");
-    check("agents/okf-wiki-rag.md loads (frontmatter + body) — okf-only-rag.md DELETED with its profile",
+    check("agents/okf-wiki-rag.md loads (frontmatter + body)",
       tools.length > 0 && agent.filePath.endsWith(join("agents", "okf-wiki-rag.md")) &&
       agent.systemPrompt.length > 500, `tools=[${tools}] body=${agent.systemPrompt.length}B`);
-    check("agent tools = runtime OKF_TOOLS read,grep,find,ls — NO bash (G keeps bash)",
+    check("agent tools = runtime OKF_TOOLS read,grep,find,ls — NO bash (the researcher keeps bash)",
       tools === "read,grep,find,ls" && OKF_TOOLS.join(",") === tools &&
       GREP_TOOLS.join(",") === "read,grep,find,ls,bash", tools);
     check("agent is read-only: no write/edit/okf_* / rag_* in the allowlist",
@@ -450,9 +441,8 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
       agent.systemPrompt.toLowerCase().includes("funnel"));
   }
 
-  // The okf-only / okf-inline PROMPT-contract blocks left with their builders
-  // (consolidated 2026-10-18): BOTH live profiles now render the wiki pipe
-  // (pinned in section 10 below). The SHARED task contract still applies.
+  // The SHARED task contract applies to both live profiles (their prompt
+  // contracts are pinned in section 10 below).
   check("payload budget const pinned — OKF_PAYLOAD_MAX_BYTES kept at 10 KB",
     OKF_PAYLOAD_MAX_BYTES === 10 * 1024, String(OKF_PAYLOAD_MAX_BYTES));
   const task = buildOkfTask("how do I frobnicate?");
@@ -486,8 +476,8 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
     indexSrc.includes('effective === "Okf"') &&
     indexSrc.includes("effectiveFrom(config)"),
     "index.ts source");
-  check("index.ts kill-switch covers the OKF profile (no fallthrough to legacy path)",
-    indexSrc.includes('if (sub === "S" || sub === "G" || effective === "Okf") return;'),
+  check("index.ts kill-switch covers the OKF profile (no fallthrough to another path)",
+    indexSrc.includes('if (sub === "smoke" || sub === "all-grep-full" || effective === "Okf") return;'),
     "index.ts source");
   check("index.ts status row composes the SHARED status tag (truthful /rag status)",
     indexSrc.includes("const subTag = buildSubprocessStatusTag(config)") &&
@@ -499,11 +489,9 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
   check("find.1: effective dispatch computed BEFORE the blocking gate",
     dispatchAt !== -1 && gateAt !== -1 && dispatchAt < gateAt,
     `dispatch@${dispatchAt} gate@${gateAt}`);
-  // FOOTER move (user decision): the dormant outcome is NO LONGER a prompt-
-  // zone stderr write — it is ONE ctx.ui.setStatus line whose text is built by
-  // buildRagStatusText({ kind: "inactive", … }) and rendered in the pi footer.
-  // The ordering intent is UNCHANGED: the setStatus + return sit BEFORE the
-  // blocking gate, and the legacy write is gone (never legacy).
+  // FOOTER: the dormant outcome is ONE ctx.ui.setStatus line whose text is
+  // built by buildRagStatusText({ kind: "inactive", … }) and rendered in the
+  // pi footer. Ordering: the setStatus + return sit BEFORE the blocking gate.
   const dormantStatusAt = indexSrc.indexOf(
     'setStatusSafe(buildRagStatusText({ kind: "inactive"');
   const dormantReturnAt = dormantStatusAt === -1 ? -1 : indexSrc.indexOf("return;", dormantStatusAt);
@@ -513,20 +501,20 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
     `status@${dormantStatusAt} return@${dormantReturnAt} gate@${gateAt} legacyGone=${legacyDormantGone}`);
   // The reason must never be blankable: content pin on
   // the exact dormant reason string ("" or a dropped reason fails here).
-  check("find.1: okf dormant REASON pinned verbatim — reason must not be blanked (profile-dynamic template, 2026-10-17)",
+  check("find.1: okf dormant REASON pinned verbatim — reason must not be blanked (profile-dynamic template)",
     indexSrc.includes('reason: `${dispatch.profile} profile inactive (ragSubagentHookBlocking=false)'),
     "index.ts source");
   const okfBranchAt = indexSrc.indexOf('if (effective === "Okf")');
-  const dBranchAt = indexSrc.indexOf('else if (sub === "G")');
-  check("find.5a: profile precedence dead-code guard — Okf branch BEFORE the G branch",
-    okfBranchAt !== -1 && dBranchAt !== -1 && okfBranchAt < dBranchAt,
-    `okf@${okfBranchAt} d@${dBranchAt}`);
-  check("index.ts TODO dispatch marker GONE (replaced by the real branch)",
+  const grepBranchAt = indexSrc.indexOf('else if (sub === "all-grep-full")');
+  check("find.5a: profile precedence dead-code guard — Okf branch BEFORE the all-grep-full branch",
+    okfBranchAt !== -1 && grepBranchAt !== -1 && okfBranchAt < grepBranchAt,
+    `okf@${okfBranchAt} grep@${grepBranchAt}`);
+  check("index.ts TODO dispatch marker absent",
     !indexSrc.includes("TODO(goal v3 PART 5, task 4)"), "index.ts source");
   const configSrc = readFileSync(new URL("../../config.ts", import.meta.url), "utf-8");
-  check("config.ts: stale 'dispatch unchanged for now' success line GONE",
+  check("config.ts: stale 'dispatch unchanged for now' success line absent",
     !configSrc.includes("dispatch unchanged for now"), "config.ts source");
-  check("config.ts: effectiveSubprocess mapping exported (legacy A/B/C/EF/D → G inside)",
+  check("config.ts: effectiveSubprocess mapping exported (validated process names inside)",
     configSrc.includes("export function effectiveSubprocess("), "config.ts source");
   check("config.ts: shared effectiveFrom + status tag carry the (hook inactive) marker",
     configSrc.includes("export function effectiveFrom(") &&
@@ -658,15 +646,15 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
   }
 }
 
-// ── 10. APPENDED injection options (2026-10-17) — registry/prompts/agents ──
+// ── 10. Injection options — registry/prompts/agents ──
 {
-  check("variants: registry holds EXACTLY the 2 surviving profiles (okf-only + okf-inline rows DELETED 2026-10-18)",
+  check("variants: registry holds EXACTLY the 2 live Okf-family profiles",
     JSON.stringify(Object.keys(OKF_VARIANTS).sort()) === JSON.stringify(["okf-agent", "okf-wiki"]) &&
     OKF_VARIANTS["okf-wiki"].label === "rag-okf-wiki" &&
     OKF_VARIANTS["okf-wiki"].tools.join(",") === "read,grep,find,ls" &&
     OKF_VARIANTS["okf-wiki"].payloadMaxBytes === 0,
     JSON.stringify(Object.keys(OKF_VARIANTS)));
-  check("variants: payload caps ALL REMOVED — payloadMaxBytes 0 (UNCAPPED) on every row (fair-comparison pass 2026-10-18)",
+  check("variants: payload caps ALL REMOVED — payloadMaxBytes 0 (UNCAPPED) on every row",
     OKF_VARIANTS["okf-wiki"].payloadMaxBytes === 0 &&
     OKF_VARIANTS["okf-agent"].payloadMaxBytes === 0);
   // okf-agent router row: UNCAPPED (payloadMaxBytes 0) + a SEPARATE tools
@@ -713,25 +701,25 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
   check("profile: appended okf-wiki accepted → set + Okf-family dispatch line",
     wikiSet.kind === "set" && wikiSet.profile === "okf-wiki" && wikiSet.line.includes("variant okf-wiki"),
     JSON.stringify(wikiSet));
-  // PICKER CLEANUP 2026-10-18: the all-grep row is GONE — a legacy SPELLING is
-  // an invalid pick (4-name error line); a STORED legacy value is caught
-  // separately by normalizeRagProfile → fellBack=true → okf-agent (fallback
-  // check below).
-  check("profile: legacy all-grep → INVALID pick, error lists the 4 live names (row removed 2026-10-18)",
+  // A name that left the picker is an invalid pick (4-name error line); a
+  // STALE STORED value is caught separately by normalizeRagProfile →
+  // fellBack=true → okf-agent (fallback check below).
+  check("profile: unknown spelling (all-grep) → INVALID pick, error lists the 3 live names",
     legacyErr.kind === "error" &&
     legacyErr.line.includes('invalid subagent profile "all-grep"') &&
-    ["okf-wiki", "okf-agent", "all-grep-full", "grep-vector"].every((n) => legacyErr.line.includes(n)),
+    ["okf-wiki", "okf-agent", "all-grep-full"].every((n) => legacyErr.line.includes(n)),
     JSON.stringify(legacyErr));
   const badPick = resolveProfileChoice("okf-missing", "okf-agent");
-  check("profile: unknown option → error listing EVERY current name (the 4 live profiles)",
+  check("profile: unknown option → error listing EVERY current name (the 3 live profiles)",
     badPick.kind === "error" &&
-    badPick.line.includes("valid: okf-wiki, okf-agent, all-grep-full, grep-vector") &&
-    ["okf-wiki", "okf-agent", "all-grep-full", "grep-vector"].every((n) => badPick.line.includes(n)) &&
+    badPick.line.includes("valid: okf-wiki, okf-agent, all-grep-full") &&
+    !badPick.line.includes("grep-vector") &&
+    ["okf-wiki", "okf-agent", "all-grep-full"].every((n) => badPick.line.includes(n)) &&
     !badPick.line.includes("grep5") &&
     !badPick.line.includes("okf-inline") && !badPick.line.includes("okf-only"),
     JSON.stringify(badPick));
-  // Stored legacy value proof: "all-grep" is stale like any
-  // removed name → normalizeRagProfile falls back to the DEFAULT.
+  // A stale stored name falls back to the DEFAULT: "all-grep" is stale like
+  // any removed name → normalizeRagProfile → DEFAULT + fellBack=true.
   check("normalize: stored legacy all-grep → DEFAULT okf-agent + fellBack=true (same as any stale name)",
     normalizeRagProfile("all-grep").profile === DEFAULT_RAG_PROFILE &&
     normalizeRagProfile("all-grep").fellBack === true &&
@@ -741,9 +729,8 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
     JSON.stringify([normalizeRagProfile("all-grep"), normalizeRagProfile("ALL-GREP"), normalizeRagProfile("okf-wiki")]));
 
   // identity .md files (static identity — the runtime prompt is built in
-  // subprocessOkf.ts; frontmatter tools MUST equal the runtime variant tools)
-  // okf-inline-rag.md was DELETED with its profile (2026-10-18) — only the
-  // wiki identity file keeps this allowlist shape.
+  // subprocessOkf.ts; frontmatter tools MUST equal the runtime variant tools);
+  // the wiki identity file is the only one with this allowlist shape.
   for (const [file, vk] of [["okf-wiki-rag.md", "okf-wiki"]]) {
     let a = null;
     try { a = loadAgentFile(file); } catch (err) { check(`agents/${file} loads via the child loader`, false, String(err)); }
@@ -762,18 +749,28 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
   // okf-agent ROUTER + grep-all-rag RESEARCHER (second append batch): both
   // agent files must parse frontmatter (a ": " in the description would make
   // the compact parser drop the file) with their exact tool allowlists.
-  for (const [file, want] of [["okf-agent-rag.md", "read,grep,find,ls,subagent"], ["grep-all-rag.md", "read,grep,find,ls"]]) {
+  for (const [file, want] of [["okf-agent-rag.md", "read,grep,find,ls,subagent"], ["grep-all-rag.md", "read,grep,find,ls,rag_query,rag_expand"]]) {
     let a2 = null;
     try { a2 = loadAgentFile(file); } catch (err) { check(`agents/${file} loads via the child loader`, false, String(err)); }
     if (!a2) continue;
     const t2 = a2.tools.join(",");
     check(`agents/${file} loads + frontmatter tools == ${want}`,
       t2 === want && a2.systemPrompt.length > 500, `tools=[${t2}] body=${a2.systemPrompt.length}B`);
-    check(`agents/${file} read-only allowlist (no write/edit/bash/okf_*/rag_*)`,
-      !/(^|,)(write|edit|bash|okf_\w+|rag_\w+)(,|$)/.test(t2), t2);
+    check(`agents/${file} read-only allowlist (no write/edit/bash/okf_*/rag_index)`,
+      !/(^|,)(write|edit|bash|okf_\w+|rag_index)(,|$)/.test(t2), t2);
     check(`agents/${file} states identity + UNRELATED contract`,
       a2.systemPrompt.includes("UNRELATED") && a2.systemPrompt.includes("identity spec"), file);
   }
+  // Parity belt: grep-all-rag carries the same rag enrichment tools + annex
+  // as the all-grep-full researcher (the subagent tool passes frontmatter
+  // tools as --tools and inherits PI_RAG_SUBAGENT=1, which registers them).
+  let ga = null;
+  try { ga = loadAgentFile("grep-all-rag.md"); } catch { /* reported above */ }
+  check("grep-all-rag: enrichment belt + annex parity with the researcher",
+    ga !== null && ga.tools.join(",") === "read,grep,find,ls,rag_query,rag_expand" &&
+    ga.systemPrompt.includes("rag_query") && ga.systemPrompt.includes("rag_expand") &&
+    ga.systemPrompt.includes("8 rag_query"),
+    ga ? JSON.stringify(ga.tools) : "not loaded");
   // Spec pin (b): the RUNTIME variant tools == the parsed frontmatter tools of
   // agents/okf-agent-rag.md (one allowlist source, no drift between md and TS).
   let routerTools = null;
@@ -817,9 +814,6 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
   check("wiki prompt: empty-shortlist fallback line (pre-pass degrades, never blocks)",
     buildOkfWikiSystemPrompt(sel, hdr, []).includes("no scored candidate"));
 
-  // The inline prompt contract moved to the wiki pipe (okf-first router):
-  // buildOkfInlineSystemPrompt + this block were DELETED 2026-10-18.
-
   // okf-agent FALLBACK prompt + task builders (the router's non-run branch)
   const fbSys = buildOkfAgentFallbackSystemPrompt(["/corpus/root"]);
   check("agent fallback prompt: router identity + FALLBACK state + ≤6-call probe + exactly-once launch",
@@ -827,9 +821,10 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
     fbSys.includes("6 tool calls MAXIMUM") && fbSys.includes('agent: "grep-all-rag"') &&
     fbSys.includes("EXACTLY ONCE") && fbSys.includes("/corpus/root"),
     fbSys.slice(0, 140));
-  check("agent fallback prompt: grep template fence + unlimited contract + verbatim relay + 2×UNRELATED edges",
+  check("agent fallback prompt: grep template fence + unlimited contract + rag enrichment + verbatim relay + 2×UNRELATED edges",
     fbSys.includes("USER PROMPT (verbatim):") && fbSys.includes("<<<PROMPT") &&
     fbSys.includes("NO round limit, NO result-count limit, NO output byte budget") &&
+    fbSys.includes("rag_query") &&
     fbSys.includes("file:line") && fbSys.includes("VERBATIM, with NOTHING added") &&
     fbSys.includes("Do NOT attempt to read any okf bundle") &&
     (fbSys.match(/EXACTLY the single word UNRELATED/g) ?? []).length >= 2,
@@ -847,9 +842,10 @@ writeFileSync(join(BUNDLE_A, "concepts", "gadget-calibration.md"),
   const idxSrc2 = readFileSync(new URL("../../index.ts", import.meta.url), "utf-8");
   check("wiring: index.ts passes the dispatch profile as the Okf variant",
     idxSrc2.includes("variant: dispatch.profile"), "index.ts source");
-  check("wiring: completion + help literals list the 4 current options (exact order — okf-only/okf-inline/all-grep gone)",
-    idxSrc2.includes("okf-wiki, okf-agent, all-grep-full, grep-vector") &&
-    idxSrc2.includes("okf-wiki|okf-agent|all-grep-full|grep-vector") &&
+  check("wiring: completion + help literals list the 3 current options (exact order)",
+    idxSrc2.includes("okf-wiki, okf-agent, all-grep-full") &&
+    idxSrc2.includes("okf-wiki|okf-agent|all-grep-full") &&
+    !idxSrc2.includes("grep-vector") &&
     !idxSrc2.includes("all-grep,") &&
     !idxSrc2.includes(" all-grep|") &&
     !idxSrc2.includes("okf-only, okf-wiki") &&

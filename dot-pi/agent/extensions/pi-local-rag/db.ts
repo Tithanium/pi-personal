@@ -90,6 +90,54 @@ function migratePathSpelling(db: Database.Database): void {
   }
 }
 
+/**
+ * ONE-transaction rename of indexed paths — the DB half of the mirror dump's
+ * one-shot legacy-dump migration in mirror.ts (opaque 64-hex filenames →
+ * readable `host__path~…` names).
+ *
+ * For every `{ from, to }` pair the SAME transaction rewrites the three
+ * path-bearing stores:
+ *   1. `files.path` FIRST (PRIMARY KEY — a `to` row that already exists throws
+ *      and rolls the WHOLE batch back, so a half-applied migration is
+ *      impossible);
+ *   2. `chunks_fts.file_path` while the `chunks` rows still carry `from` —
+ *      matched through `rowid IN (SELECT rowid FROM chunks …)`; chunks_fts
+ *      has no update trigger (only chunks_ai/chunks_ad), so the FTS column
+ *      must be rewritten by hand exactly like migratePathSpelling does;
+ *   3. `chunks.file_path` last.
+ *
+ * Deliberately UNTOUCHED: `chunks.id` (it embeds a digest of the OLD path but
+ * is only a unique key — deletes/joins go through file_path, vectors through
+ * rowid), `chunk_content`, `chunk_hash`, `chunks_vec` — never any content or
+ * vector work, i.e. no re-embedding, ever.
+ *
+ * Returns how many `files` rows moved (pairs whose path existed in `files`);
+ * throws — with SQLite having rolled everything back — on any constraint
+ * violation. Callers (mirror.ts) wrap this in their own try/catch: a failure
+ * must never break the build it runs inside.
+ */
+export function migrateIndexedFilePaths(
+  db: Database.Database,
+  renames: ReadonlyArray<{ from: string; to: string }>,
+): number {
+  if (renames.length === 0) return 0;
+  const updFts = db.prepare(
+    "UPDATE chunks_fts SET file_path = ? WHERE rowid IN (SELECT rowid FROM chunks WHERE file_path = ?)",
+  );
+  const updChunks = db.prepare("UPDATE chunks SET file_path = ? WHERE file_path = ?");
+  const updFiles = db.prepare("UPDATE files SET path = ? WHERE path = ?");
+  const run = db.transaction((pairs: ReadonlyArray<{ from: string; to: string }>) => {
+    let moved = 0;
+    for (const p of pairs) {
+      moved += updFiles.run(p.to, p.from).changes; // PK conflict here → full rollback
+      updFts.run(p.to, p.from);
+      updChunks.run(p.to, p.from);
+    }
+    return moved;
+  });
+  return run(renames);
+}
+
 export function getDb(): Database.Database {
   return openDb();
 }

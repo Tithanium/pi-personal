@@ -1,0 +1,10 @@
+﻿import Database from "better-sqlite3";
+import { load as loadVec } from "sqlite-vec";
+import { join } from "node:path";
+const db = new Database(join(process.env.USERPROFILE, ".pi", "rag", "rag.db"), { readonly: true }); loadVec(db);
+console.log("chunks:", JSON.stringify(db.prepare("SELECT count(*) c, sum(octet_length(chunk_content)) b FROM chunks").get()));
+console.log("files:", JSON.stringify(db.prepare("SELECT count(*) c FROM files").get()));
+console.log("junk rows:", JSON.stringify(db.prepare("SELECT count(*) c FROM chunks WHERE file_path LIKE '%Hot_Rolling_Model%'").get()));
+console.log("last_build:", JSON.stringify(db.prepare("SELECT value FROM metadata WHERE key='last_build'").get()));
+console.log("mirror path sample:", JSON.stringify(db.prepare("SELECT path FROM files WHERE path LIKE '%mirror_html/%' LIMIT 2").all()));
+db.close();

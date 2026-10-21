@@ -1,0 +1,10 @@
+﻿import Database from "better-sqlite3";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+const db = new Database(join(process.env.USERPROFILE, ".pi", "rag", "rag.db"), { readonly: true });
+console.log("rst in files:", JSON.stringify(db.prepare("SELECT path FROM files WHERE path LIKE '%Hot_Rolling_Model.rst'").all()));
+const res = db.prepare("SELECT file_path f, count(*) n FROM chunks WHERE file_path LIKE '%Hot_Rolling%' GROUP BY file_path").all();
+console.log("residual rows:", JSON.stringify(res, null, 1).replace(/\n\s*/g," "));
+console.log("exists on disk:", res.map(r => existsSync(r.f)));
+console.log("files total:", db.prepare("SELECT count(*) c FROM files").get().c, "| fts rows:", (()=>{try{return db.prepare("SELECT count(*) c FROM chunks_fts").get().c}catch(e){return "err:"+e.message}})());
+db.close();
