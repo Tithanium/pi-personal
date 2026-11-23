@@ -21,6 +21,16 @@ export type SelfUpdatePackageTarget = string | {
 };
 export declare function detectInstallMethod(): InstallMethod;
 export declare function getSelfUpdateCommand(packageName: string, npmCommand?: string[], updatePackageTarget?: SelfUpdatePackageTarget): SelfUpdateCommand | undefined;
+/**
+ * The self-update command configured by the user: `PI_SELF_UPDATE_COMMAND` (whitespace-separated
+ * argv, no quoting), else the global `selfUpdateCommand` setting. Overrides install-method detection.
+ */
+export declare function getConfiguredSelfUpdateArgv(setting: string[] | undefined): string[] | undefined;
+/** Fill the `{packageName}`, `{version}`, and `{installSpec}` placeholders of a configured self-update command. */
+export declare function makeConfiguredSelfUpdateCommand(argv: string[], release: {
+    packageName: string;
+    version: string;
+}): SelfUpdateCommand;
 export declare function getSelfUpdateUnavailableInstruction(packageName: string, npmCommand?: string[], updatePackageTarget?: SelfUpdatePackageTarget): string;
 export declare function getUpdateInstruction(packageName: string): string;
 /**

@@ -1,5 +1,6 @@
+import { formatUserAgent } from "@earendil-works/pi-ai";
+/** pi's `User-Agent` for its own network requests; the same detailed form pi-ai sends to providers. */
 export function getPiUserAgent(version) {
-    const runtime = process.versions.bun ? `bun/${process.versions.bun}` : `node/${process.version}`;
-    return `pi/${version} (${process.platform}; ${runtime}; ${process.arch})`;
+    return formatUserAgent({ userAgent: "detailed", version });
 }
 //# sourceMappingURL=pi-user-agent.js.map

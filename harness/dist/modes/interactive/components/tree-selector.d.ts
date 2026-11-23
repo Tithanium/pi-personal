@@ -87,6 +87,7 @@ export declare class TreeSelectorComponent extends Container implements Focusabl
     constructor(tree: SessionTreeNode[], currentLeafId: string | null, terminalHeight: number, onSelect: (entryId: string) => void, onCancel: () => void, onLabelChange?: (entryId: string, label: string | undefined) => void, initialSelectedId?: string, initialFilterMode?: FilterMode);
     private showLabelInput;
     private hideLabelInput;
+    get capturesViewportInput(): boolean;
     handleInput(keyData: string): void;
     getTreeList(): TreeList;
 }

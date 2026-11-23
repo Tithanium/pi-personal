@@ -11,10 +11,13 @@ import { type Static, Type } from "typebox";
 import type { ExtensionAPI, ToolDefinition, ToolInfo, ToolNamespace } from "../../core/extensions/types.ts";
 export declare const TOOL_SEARCH_TOOL_NAME = "tool_search";
 export declare const DEFAULT_TOOL_SEARCH_LIMIT = 8;
-/** A tool as the ranker sees it: its name and the text built by {@link createToolSearchDocument}. */
+/** A tool as the ranker sees it: its name and the texts built by {@link createToolSearchDocument}. */
 export interface ToolSearchDocument {
     name: string;
+    /** Description, schema descriptions, and property names. */
     text: string;
+    /** Name, description, and instructions of the tool's namespace. */
+    namespaceText?: string;
 }
 export interface ToolSearchMatch {
     name: string;
@@ -24,15 +27,27 @@ export interface ToolSearchMatch {
 export interface ToolRanker {
     rank(query: string, documents: readonly ToolSearchDocument[], limit: number): ToolSearchMatch[];
 }
-/** Lowercase terms, split at camelCase boundaries and non-alphanumerics, without stop words. */
+/** Unicode word segmentation with identifier boundaries and English stop words/singular forms. */
 export declare function tokenize(text: string): string[];
 /**
- * Search text of a tool: the name, the name with `_`
- * as spaces, the description, schema descriptions and property names, and the namespace with its
- * description and instructions.
+ * Search text of a tool: the description and the schema descriptions and property names, and
+ * separately the namespace name, description, and instructions. The ranker reads the name from `name`.
  */
 export declare function createToolSearchDocument(tool: Pick<ToolInfo, "name" | "description" | "parameters">, namespace?: ToolNamespace): ToolSearchDocument;
-/** Okapi BM25 with the usual parameters. Ties keep document order. */
+/**
+ * Okapi BM25 over the description, with the name and the namespace as separate fields:
+ * - a tool that matches more of the query's terms, in any field, ranks above one that matches
+ *   fewer, whatever their scores: for `screenshot window`, a tool whose description has both words
+ *   beats `window`, whose name has one;
+ * - a query term in the name scores more than any number of mentions in the description;
+ * - a tool whose whole local name is in the query (`app` in `peekaboo app` for
+ *   `mcp__peekaboo__app`) gets a bonus worth one more match of every query term, so among tools
+ *   matching as many terms it mostly wins over tools that only mention the words;
+ * - a query that is exactly a tool's name ranks that tool first, before coverage.
+ *
+ * The description alone is length-normalized, so a long name or long namespace instructions do
+ * not lower a tool's score. Ties keep document order.
+ */
 export declare class Bm25Ranker implements ToolRanker {
     private readonly k1;
     private readonly b;

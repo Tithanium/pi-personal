@@ -14,6 +14,8 @@ export declare class ExtensionEditorComponent extends Container implements Focus
     private tui;
     private keybindings;
     private externalEditorCommand;
+    /** Shows external editor failures; renders nothing while empty. */
+    private externalEditorStatus;
     private _focused;
     get focused(): boolean;
     set focused(value: boolean);

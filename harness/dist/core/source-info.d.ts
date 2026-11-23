@@ -7,7 +7,13 @@ export interface SourceInfo {
     scope: SourceScope;
     origin: SourceOrigin;
     baseDir?: string;
+    changelogPath?: string;
 }
+export interface SourcePackageIdentity {
+    source: string;
+    scope: SourceScope;
+}
+export declare function getSourcePackageKey(identity: SourcePackageIdentity): string;
 /** Prefix of built-in tool and extension paths, such as `builtin:read` or `builtin:mcp`. */
 export declare const BUILTIN_PATH_PREFIX = "builtin:";
 /**
@@ -16,11 +22,14 @@ export declare const BUILTIN_PATH_PREFIX = "builtin:";
  */
 export declare function getSyntheticPathSource(path: string): string | undefined;
 export declare function isSyntheticPath(path: string): boolean;
+/** Key for deduplicating resource paths: synthetic paths as-is, file paths via realpath and platform casing. */
+export declare function getResourcePathKey(path: string): string;
 export declare function createSourceInfo(path: string, metadata: PathMetadata): SourceInfo;
 export declare function createSyntheticSourceInfo(path: string, options: {
     source: string;
     scope?: SourceScope;
     origin?: SourceOrigin;
     baseDir?: string;
+    changelogPath?: string;
 }): SourceInfo;
 //# sourceMappingURL=source-info.d.ts.map

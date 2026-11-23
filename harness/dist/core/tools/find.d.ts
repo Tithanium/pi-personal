@@ -1,7 +1,7 @@
-import type { AgentTool } from "@earendil-works/pi-agent-core";
 import path from "path";
 import { type Static, Type } from "typebox";
 import type { ToolDefinition } from "../extensions/types.ts";
+import { type TypeBoxAgentTool } from "./tool-definition-wrapper.ts";
 import { type TruncationResult } from "./truncate.ts";
 /** Relativize a find result against the search root and normalize it to posix separators. */
 export declare function relativizeFindResultPath(resultPath: string, searchPath: string, pathModule?: path.PlatformPath): string;
@@ -37,6 +37,6 @@ export interface FindToolOptions {
     operations?: FindOperations;
 }
 export declare function createFindToolDefinition(cwd: string, options?: FindToolOptions): ToolDefinition<typeof findSchema, FindToolDetails | undefined>;
-export declare function createFindTool(cwd: string, options?: FindToolOptions): AgentTool<typeof findSchema>;
+export declare function createFindTool(cwd: string, options?: FindToolOptions): TypeBoxAgentTool<typeof findSchema>;
 export {};
 //# sourceMappingURL=find.d.ts.map

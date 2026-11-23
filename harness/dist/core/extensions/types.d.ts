@@ -9,7 +9,7 @@
  */
 import type { AgentMessage, AgentTool, AgentToolCallOutcome, AgentToolResult, AgentToolUpdateCallback, ThinkingLevel, ToolExecutionMode } from "@earendil-works/pi-agent-core";
 import type { AnyModel, Api, AssistantMessageEvent, AssistantMessageEventStream, ClassifierApi, ConstrainedSamplingConfig, ImageApi, ImageContent, JsonValue, Message, Model, OAuthCredentials, OAuthLoginCallbacks, Provider, ProviderClassifier, ProviderHeaders, ProviderId, ProviderImages, RefreshModelsContext, SimpleStreamOptions, TextContent, ToolResultMessage, TranscriptContext, Usage } from "@earendil-works/pi-ai";
-import type { AutocompleteItem, AutocompleteProvider, Component, EditorComponent, EditorTheme, KeyId, OverlayHandle, OverlayOptions, TUI } from "@earendil-works/pi-tui";
+import type { AutocompleteItem, AutocompleteProvider, Component, EditorComponent, EditorTheme, Keybinding, KeyId, OverlayHandle, OverlayOptions, ProgramStatus, TUI } from "@earendil-works/pi-tui";
 import type { Static, TSchema } from "typebox";
 import type { Theme } from "../../modes/interactive/theme/theme.ts";
 import type { BashResult } from "../bash-executor.ts";
@@ -65,6 +65,17 @@ export interface WorkingIndicatorOptions {
 /** Wrap the current autocomplete provider with additional behavior. */
 export type AutocompleteProviderFactory = (current: AutocompleteProvider) => AutocompleteProvider;
 export type EditorFactory = (tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager) => EditorComponent;
+/**
+ * Formats the host's configured keybindings for display.
+ * Extensions should use these instead of importing `keyText`/`keyHint`: an import may resolve to another copy of
+ * pi-coding-agent, which does not see the host's keybindings.
+ */
+export interface KeybindingHints {
+    /** Configured keys for a keybinding id, for example `"ctrl+o"`. Empty when the id has no keys. */
+    keyText(keybinding: Keybinding): string;
+    /** Configured keys followed by a description, styled as a hint, for example `"ctrl+o to expand"`. */
+    keyHint(keybinding: Keybinding, description: string): string;
+}
 /**
  * UI context for extensions to request interactive UI.
  * Each mode (interactive, RPC, print) provides its own implementation.
@@ -128,6 +139,14 @@ export interface ExtensionUIContext {
         overlayOptions?: OverlayOptions | (() => OverlayOptions);
         /** Called with the overlay handle after the overlay is shown. Use to control visibility. */
         onHandle?: (handle: OverlayHandle) => void;
+        /**
+         * Report pi as blocked on user input (OSC 7501 program status) while this component is visible.
+         * Only applies to inline components, not overlays.
+         */
+        blocked?: {
+            kind: NonNullable<ProgramStatus["kind"]>;
+            message: string;
+        };
     }): Promise<T>;
     /** Paste text into the editor, triggering paste handling (collapse for large content). */
     pasteToEditor(text: string): void;
@@ -344,7 +363,7 @@ export interface ToolRenderResultOptions {
     isPartial: boolean;
 }
 /** Context passed to tool renderers. */
-export interface ToolRenderContext<TState = any, TArgs = any> {
+export interface ToolRenderContext<TState = any, TArgs = any> extends KeybindingHints {
     /** Current tool call arguments. Shared across call/result renders for the same tool call. */
     args: TArgs;
     /** Unique id for this tool execution. Stable across call/result renders for the same tool call. */
@@ -1152,7 +1171,7 @@ export interface SessionBeforeTreeResult {
     /** Override label to attach to the branch summary entry */
     label?: string;
 }
-export interface MessageRenderOptions {
+export interface MessageRenderOptions extends KeybindingHints {
     expanded: boolean;
     /** Horizontal padding configured by the outputPad setting. */
     outputPad: number;
@@ -1161,9 +1180,13 @@ export interface MarkdownTransformContext {
     messageType: "user" | "assistant" | "assistant-thinking";
     isStreaming: boolean;
     availableWidth: number;
+    /** Persisted session-entry id. Undefined for live messages or live rendering; available when rendering from persisted session entries. */
+    messageId?: string;
+    /** Persisted session-entry ISO timestamp. Undefined for live messages or live rendering; available when rendering from persisted session entries. */
+    timestamp?: string;
 }
 export type MarkdownTransformer = (markdown: string, context: MarkdownTransformContext) => string;
-export interface EntryRenderOptions {
+export interface EntryRenderOptions extends KeybindingHints {
     expanded: boolean;
 }
 export type MessageRenderer<T = unknown> = (message: CustomMessage<T>, options: MessageRenderOptions, theme: Theme) => Component | undefined;

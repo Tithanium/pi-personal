@@ -19,6 +19,7 @@ export declare function formatAuthSelectorProviderStatus(provider: AuthSelectorP
  * Component that renders an auth provider selector
  */
 export declare class OAuthSelectorComponent extends Container implements Focusable {
+    readonly capturesViewportInput: boolean;
     private searchInput;
     private _focused;
     get focused(): boolean;

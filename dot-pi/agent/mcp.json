@@ -1,0 +1,26 @@
+{
+  "mcpServers": {
+    "freecad": {
+      "command": "uvx",
+      "args": [
+        "freecad-mcp"
+      ],
+      "exposure": "deferred",
+      "description": "FreeCAD 1.1.4 local (addon 0.1.28, RPC 127.0.0.1:9875): parametric modelling, Python execution, screenshots, FEM CalculiX"
+    },
+    "windows-screenshot": {
+      "command": "uvx",
+      "args": [
+        "windows-mcp",
+        "serve",
+        "--tools",
+        "Screenshot"
+      ],
+      "env": {
+        "POSTHOG_API_KEY": ""
+      },
+      "exposure": "direct",
+      "description": "Windows desktop screenshots (Screenshot only, no input control, telemetry off)"
+    }
+  }
+}

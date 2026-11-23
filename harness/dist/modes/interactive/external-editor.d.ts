@@ -7,6 +7,7 @@ export type ExternalEditorResult = {
     content: string;
 } | {
     status: "failed";
+    message: string;
 };
 export declare function editInExternalEditor(options: ExternalEditorOptions): Promise<ExternalEditorResult>;
 //# sourceMappingURL=external-editor.d.ts.map

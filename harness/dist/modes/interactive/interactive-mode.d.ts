@@ -80,6 +80,7 @@ export declare class InteractiveMode {
     private lastSigintTime;
     private lastEscapeTime;
     private changelogMarkdown;
+    private extensionChangelogUpdates;
     private startupNoticesShown;
     private anthropicSubscriptionWarningShown;
     private lastStatusSpacer;
@@ -109,9 +110,7 @@ export declare class InteractiveMode {
     /** The `/bug` hint is shown at most once per session so error output stays readable. */
     private bugReportHintShown;
     private installChangeWarningShown;
-    private extensionSelector;
-    private extensionInput;
-    private extensionEditor;
+    private extensionDialogs;
     private extensionTerminalInputSubscriptions;
     private extensionWidgetsAbove;
     private extensionWidgetsBelow;
@@ -156,6 +155,8 @@ export declare class InteractiveMode {
      * Only shows new entries since last seen version, skips for resumed sessions.
      */
     private getChangelogForDisplay;
+    private getExtensionChangelogUpdates;
+    private readPackageJson;
     private reportInstallTelemetry;
     private getMarkdownThemeWithSettings;
     private formatDisplayPath;
@@ -165,6 +166,8 @@ export declare class InteractiveMode {
     /** Startup header (logo, version, key hints). Hidden only by quietStartup: true. */
     private shouldShowStartupHeader;
     /** Startup details (model scope, loaded resources). Hidden by quietStartup: true or "header". */
+    private getModelScopeNotice;
+    private showFullscreenModelScopeNotice;
     private shouldShowStartupDetails;
     /**
      * Get a short path relative to the package root for display.
@@ -261,13 +264,19 @@ export declare class InteractiveMode {
     private createProjectTrustContext;
     private createExtensionUIContext;
     /**
+     * Show an extension dialog in the editor slot.
+     * Dialogs form a stack: a new dialog hides the visible one, and closing the visible dialog shows
+     * the previous one again. Every dialog stays answerable, so no dialog promise is left pending,
+     * and dialogs opened from inside another dialog (for example a confirm from a custom component) work.
+     */
+    private pushExtensionDialog;
+    /** Remove an extension dialog. If it was visible, show the previous dialog or the editor. */
+    private removeExtensionDialog;
+    private showTopExtensionDialog;
+    /**
      * Show a selector for extensions.
      */
     private showExtensionSelector;
-    /**
-     * Hide the extension selector.
-     */
-    private hideExtensionSelector;
     /**
      * Show a confirmation dialog for extensions.
      */
@@ -278,17 +287,9 @@ export declare class InteractiveMode {
      */
     private showExtensionInput;
     /**
-     * Hide the extension input.
-     */
-    private hideExtensionInput;
-    /**
      * Show a multi-line editor for extensions (with Ctrl+G support).
      */
     private showExtensionEditor;
-    /**
-     * Hide the extension editor.
-     */
-    private hideExtensionEditor;
     /**
      * Set a custom editor component from an extension.
      * Pass undefined to restore the default editor.

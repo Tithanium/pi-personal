@@ -145,6 +145,16 @@ export declare function getThemeExportColors(themeName?: string): {
  */
 export declare function highlightCode(code: string, lang?: string): string[];
 /**
+ * Highlights code for one owner, such as a tool row, and reuses the last result while the code, the language, the
+ * theme and the registered grammars stay the same. Each owner keeps its own highlighter, so cached results live as long
+ * as the code they show instead of in a process-wide cache.
+ */
+export declare class CodeHighlighter {
+    private last?;
+    /** Like {@link highlightCode}. The result is shared with later calls, so callers must not modify it. */
+    highlight(code: string, lang: string | undefined): readonly string[];
+}
+/**
  * Get language identifier from file path extension.
  */
 export declare function getLanguageFromPath(filePath: string): string | undefined;

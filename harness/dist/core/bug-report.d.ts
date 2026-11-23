@@ -75,13 +75,13 @@ export declare function collectBugReportMetadata(options: CollectBugReportMetada
         samplingParams: unknown;
         compat: unknown;
         thinkingLevelMap: {
-            high?: string | null | undefined;
-            low?: string | null | undefined;
-            max?: string | null | undefined;
-            medium?: string | null | undefined;
-            minimal?: string | null | undefined;
             off?: string | null | undefined;
+            minimal?: string | null | undefined;
+            low?: string | null | undefined;
+            medium?: string | null | undefined;
+            high?: string | null | undefined;
             xhigh?: string | null | undefined;
+            max?: string | null | undefined;
         } | null;
         headerNames: string[];
     } | null;

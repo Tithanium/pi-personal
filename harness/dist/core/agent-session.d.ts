@@ -12,7 +12,7 @@
  *
  * Modes use this class and add their own I/O layer on top.
  */
-import { type Agent, type AgentEvent, type AgentMessage, type AgentState, type AgentTool, type ThinkingLevel } from "@earendil-works/pi-agent-core";
+import { type Agent, type AgentEvent, type AgentMessage, type AgentState, type AgentTool, type StreamFn, type ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ImageContent, Model, TextContent } from "@earendil-works/pi-ai/compat";
 import { type BashResult } from "./bash-executor.ts";
 import type { CacheWarmer, CacheWarmingStatus } from "./cache-warmer.ts";
@@ -25,6 +25,8 @@ import type { ResourceLoader } from "./resource-loader.ts";
 import { type BranchSummaryEntry, type SessionEntry, SessionManager } from "./session-manager.ts";
 import { type CacheWarmingMode, type SettingsManager } from "./settings-manager.ts";
 import { type BashOperations } from "./tools/bash.ts";
+/** Mark `streamFn` as resolving auth through `modelRuntime` on its own. */
+export declare function markRuntimeStreamFunction(streamFn: StreamFn, modelRuntime: ModelRuntime): void;
 /** Parsed skill block from a user message */
 export interface ParsedSkillBlock {
     name: string;
@@ -254,7 +256,6 @@ export declare class AgentSession {
     private readonly _entryIdsByMessage;
     private readonly _boundaryDispatchedMessages;
     private _lastAssistantMessage;
-    private _lastAssistantToolResults;
     private _lastActivityOutcome;
     private _isBeforeSettle;
     private _abortDuringBeforeSettle;
@@ -366,6 +367,11 @@ export declare class AgentSession {
     private _handleAgentEvent;
     private _willRetryAfterAgentEnd;
     private _findPersistedMessageEntryId;
+    /**
+     * Persistently omit a failed attempt and its tool results from model context. Results are
+     * found in the projected context, so the pair stays together whether the attempt comes from
+     * the current run or a resumed session. An unpaired result fails the next request (#11227).
+     */
     private _omitRecoveryAttempt;
     /** Find the last assistant message in agent state (including aborted ones) */
     private _findLastAssistantMessage;
@@ -453,6 +459,9 @@ export declare class AgentSession {
      * the registered, non-hidden ones; they are declared to the model. Active tools with a
      * `prepareLoadout` hook can change the declared descriptions and hide declarations from
      * requests (see {@link _installHiddenDeclarationsProjection}).
+     *
+     * The active tools are a set: tools that stay active keep their current order and newly active
+     * ones are appended, so reordering the same names does not change the prompt (#11495).
      */
     private _applyToolLoadout;
     /** Whether compaction or branch summarization is currently running */

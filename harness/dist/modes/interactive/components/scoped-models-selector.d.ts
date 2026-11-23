@@ -17,6 +17,7 @@ export interface ModelsCallbacks {
  * Changes are session-only until explicitly persisted with Ctrl+S.
  */
 export declare class ScopedModelsSelectorComponent extends Container implements Focusable {
+    readonly capturesViewportInput: boolean;
     private modelsById;
     private allIds;
     private enabledIds;

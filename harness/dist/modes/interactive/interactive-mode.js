@@ -29,6 +29,7 @@ import { RADIUS_MCP_URL, RADIUS_PROVIDER_ID } from "../../core/radius.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionManager, sessionEntryToContextMessages, } from "../../core/session-manager.js";
 import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.js";
+import { getSourcePackageKey } from "../../core/source-info.js";
 import { isInstallTelemetryEnabled } from "../../core/telemetry.js";
 import { withBuiltInRenderers } from "../../core/tools/renderers/index.js";
 import { hasTrustRequiringProjectResources, ProjectTrustStore } from "../../core/trust-manager.js";
@@ -39,10 +40,11 @@ import { copyToClipboard, readClipboardFilePaths, readClipboardText } from "../.
 import { extensionForImageMimeType, readClipboardImage } from "../../utils/clipboard-image.js";
 import { parseGitUrl } from "../../utils/git.js";
 import { ensurePngTranscoder } from "../../utils/image-convert.js";
-import { getCwdRelativePath } from "../../utils/paths.js";
+import { getCwdRelativePath, shortenHomePath } from "../../utils/paths.js";
 import { getPiUserAgent } from "../../utils/pi-user-agent.js";
 import { killTrackedDetachedChildren } from "../../utils/shell.js";
 import { loadAllHighlightLanguages } from "../../utils/syntax-highlight.js";
+import { stripBom } from "../../utils/text.js";
 import { ensureTool } from "../../utils/tools-manager.js";
 import { checkForNewPiVersion } from "../../utils/version-check.js";
 import { reportBug } from "./bug-report.js";
@@ -274,6 +276,7 @@ export class InteractiveMode {
     lastSigintTime = 0;
     lastEscapeTime = 0;
     changelogMarkdown = undefined;
+    extensionChangelogUpdates = [];
     startupNoticesShown = false;
     anthropicSubscriptionWarningShown = false;
     // Status line tracking (for mutating immediately-sequential status updates)
@@ -321,9 +324,9 @@ export class InteractiveMode {
     bugReportHintShown = false;
     installChangeWarningShown = false;
     // Extension UI state
-    extensionSelector = undefined;
-    extensionInput = undefined;
-    extensionEditor = undefined;
+    // Extension dialogs shown in the editor slot (select, confirm, input, editor, inline custom).
+    // The last entry is visible; see pushExtensionDialog().
+    extensionDialogs = [];
     extensionTerminalInputSubscriptions = new Set();
     // Extension widgets (components rendered above/below the editor)
     extensionWidgetsAbove = new Map();
@@ -563,24 +566,44 @@ export class InteractiveMode {
             return;
         }
         this.startupNoticesShown = true;
-        if (!this.changelogMarkdown) {
+        if (!this.changelogMarkdown && this.extensionChangelogUpdates.length === 0) {
             return;
         }
         if (this.chatContainer.children.length > 0) {
             this.chatContainer.addChild(new Spacer(1));
         }
         this.chatContainer.addChild(new DynamicBorder());
-        if (this.settingsManager.getCollapseChangelog()) {
-            const versionMatch = this.changelogMarkdown.match(/##\s+\[?(\d+\.\d+\.\d+)\]?/);
-            const latestVersion = versionMatch ? versionMatch[1] : this.version;
-            const condensedText = `Updated to v${latestVersion}. Use ${theme.bold("/changelog")} to view full changelog.`;
-            this.chatContainer.addChild(new Text(condensedText, 1, 0));
+        if (this.changelogMarkdown) {
+            if (this.settingsManager.getCollapseChangelog()) {
+                const versionMatch = this.changelogMarkdown.match(/##\s+\[?(\d+\.\d+\.\d+)\]?/);
+                const latestVersion = versionMatch ? versionMatch[1] : this.version;
+                const condensedText = `Updated to v${latestVersion}. Use ${theme.bold("/changelog")} to view full changelog.`;
+                this.chatContainer.addChild(new Text(condensedText, 1, 0));
+            }
+            else {
+                this.chatContainer.addChild(new ThemedText(() => theme.bold(theme.fg("accent", "What's New")), 1, 0));
+                this.chatContainer.addChild(new Spacer(1));
+                this.chatContainer.addChild(new Markdown(this.changelogMarkdown.trim(), 1, 0, this.getMarkdownThemeWithSettings()));
+                this.chatContainer.addChild(new Spacer(1));
+            }
         }
-        else {
-            this.chatContainer.addChild(new ThemedText(() => theme.bold(theme.fg("accent", "What's New")), 1, 0));
-            this.chatContainer.addChild(new Spacer(1));
-            this.chatContainer.addChild(new Markdown(this.changelogMarkdown.trim(), 1, 0, this.getMarkdownThemeWithSettings()));
-            this.chatContainer.addChild(new Spacer(1));
+        if (this.extensionChangelogUpdates.length > 0) {
+            if (this.changelogMarkdown) {
+                this.chatContainer.addChild(new Spacer(1));
+            }
+            if (this.settingsManager.getCollapseChangelog()) {
+                const condensedText = this.extensionChangelogUpdates
+                    .map((update) => `Updated ${update.name} to v${update.version}.`)
+                    .join("\n");
+                this.chatContainer.addChild(new Text(condensedText, 1, 0));
+            }
+            else {
+                this.chatContainer.addChild(new ThemedText(() => theme.bold(theme.fg("accent", "Extension Updates")), 1, 0));
+                this.chatContainer.addChild(new Spacer(1));
+                const markdown = this.extensionChangelogUpdates.map((update) => update.markdown).join("\n\n");
+                this.chatContainer.addChild(new Markdown(markdown, 1, 0, this.getMarkdownThemeWithSettings()));
+                this.chatContainer.addChild(new Spacer(1));
+            }
         }
         this.chatContainer.addChild(new DynamicBorder());
     }
@@ -657,20 +680,15 @@ export class InteractiveMode {
         if (this.isInitialized)
             return;
         this.registerSignalHandlers();
-        // Load changelog (only show new entries, skip for resumed sessions)
+        // Load changelogs (only show new entries, skip for resumed sessions)
         this.changelogMarkdown = this.getChangelogForDisplay();
-        if (this.session.scopedModels.length > 0 && this.shouldShowStartupDetails()) {
-            const modelList = this.session.scopedModels
-                .map((sm) => {
-                const thinkingStr = sm.thinkingLevel ? `:${sm.thinkingLevel}` : "";
-                return `${sm.model.id}${thinkingStr}`;
-            })
-                .join(", ");
-            const cycleKeys = this.keybindings.getKeys("app.model.cycleForward");
-            const cycleHint = cycleKeys.length > 0
-                ? theme.fg("muted", ` (${formatKeyText(cycleKeys.join("/"), { capitalize: true })} to cycle)`)
-                : "";
-            console.log(theme.fg("dim", `Model scope: ${modelList}${cycleHint}`));
+        this.extensionChangelogUpdates = this.getExtensionChangelogUpdates();
+        // Fullscreen renders on the alternate screen, so text printed to stdout here would stay in the shell
+        // after exit. Fullscreen shows the notice in the header instead (#11508).
+        if (this.renderer.mode !== "fullscreen") {
+            const modelScopeNotice = this.getModelScopeNotice();
+            if (modelScopeNotice)
+                console.log(modelScopeNotice);
         }
         // Keep one component tree and remount it when changing renderers.
         this.renderWidgets(); // Initialize with default spacer
@@ -770,6 +788,8 @@ export class InteractiveMode {
             this.builtInHeader = new Text("", 0, 0);
             this.headerContainer.addChild(this.builtInHeader);
         }
+        if (this.renderer.mode === "fullscreen")
+            this.showFullscreenModelScopeNotice();
         this.ui.requestRender();
         // Ensure fd and rg are available after mounting the TUI (downloads if missing, adds to PATH via getBinDir)
         // so slow downloads do not make startup appear frozen.
@@ -1007,6 +1027,58 @@ export class InteractiveMode {
         }
         return undefined;
     }
+    getExtensionChangelogUpdates() {
+        // Skip changelog for resumed/continued sessions (already have messages)
+        if (this.session.state.messages.length > 0) {
+            return [];
+        }
+        const seenKeys = new Set();
+        const updates = [];
+        for (const { sourceInfo } of this.session.resourceLoader.getExtensions().extensions) {
+            if (sourceInfo.origin !== "package" || !sourceInfo.baseDir || !sourceInfo.changelogPath) {
+                continue;
+            }
+            const key = getSourcePackageKey(sourceInfo);
+            if (seenKeys.has(key)) {
+                continue;
+            }
+            seenKeys.add(key);
+            const pkg = this.readPackageJson(sourceInfo.baseDir);
+            if (!pkg?.version) {
+                continue;
+            }
+            const lastVersion = this.settingsManager.getExtensionChangelogVersion(key);
+            if (!lastVersion) {
+                // Fresh install - record the version, don't show changelog
+                this.settingsManager.setExtensionChangelogVersion(key, pkg.version);
+                continue;
+            }
+            const newEntries = getNewEntries(parseChangelog(sourceInfo.changelogPath), lastVersion);
+            if (newEntries.length > 0) {
+                this.settingsManager.setExtensionChangelogVersion(key, pkg.version);
+                const name = pkg.name || sourceInfo.source;
+                // Prefix each "## [x.y.z]" heading with the package name so entries render like Pi's own.
+                const markdown = newEntries
+                    .map((entry) => entry.content.replace(/^##\s+/, `## ${name} `))
+                    .join("\n\n")
+                    .trim();
+                updates.push({ name, version: pkg.version, markdown });
+            }
+        }
+        return updates;
+    }
+    readPackageJson(packageRoot) {
+        try {
+            const pkg = JSON.parse(stripBom(fs.readFileSync(path.join(packageRoot, "package.json"), "utf-8")));
+            return {
+                name: typeof pkg.name === "string" ? pkg.name : undefined,
+                version: typeof pkg.version === "string" ? pkg.version : undefined,
+            };
+        }
+        catch {
+            return undefined;
+        }
+    }
     reportInstallTelemetry(version) {
         if (process.env.PI_OFFLINE) {
             return;
@@ -1033,13 +1105,7 @@ export class InteractiveMode {
     // Extension System
     // =========================================================================
     formatDisplayPath(p) {
-        const home = os.homedir();
-        let result = p;
-        // Replace home directory with ~
-        if (result.startsWith(home)) {
-            result = `~${result.slice(home.length)}`;
-        }
-        return result;
+        return shortenHomePath(p);
     }
     formatExtensionDisplayPath(path) {
         let result = this.formatDisplayPath(path);
@@ -1063,6 +1129,27 @@ export class InteractiveMode {
         return this.options.verbose === true || this.settingsManager.getQuietStartup() !== true;
     }
     /** Startup details (model scope, loaded resources). Hidden by quietStartup: true or "header". */
+    getModelScopeNotice() {
+        if (this.session.scopedModels.length === 0 || !this.shouldShowStartupDetails())
+            return undefined;
+        const modelList = this.session.scopedModels
+            .map((sm) => {
+            const thinkingStr = sm.thinkingLevel ? `:${sm.thinkingLevel}` : "";
+            return `${sm.model.id}${thinkingStr}`;
+        })
+            .join(", ");
+        const cycleKeys = this.keybindings.getKeys("app.model.cycleForward");
+        const cycleHint = cycleKeys.length > 0
+            ? theme.fg("muted", ` (${formatKeyText(cycleKeys.join("/"), { capitalize: true })} to cycle)`)
+            : "";
+        return theme.fg("dim", `Model scope: ${modelList}${cycleHint}`);
+    }
+    showFullscreenModelScopeNotice() {
+        if (!this.getModelScopeNotice())
+            return;
+        this.headerContainer.addChild(new ThemedText(() => this.getModelScopeNotice() ?? "", 1, 0));
+        this.headerContainer.addChild(new Spacer(1));
+    }
     shouldShowStartupDetails() {
         return this.options.verbose === true || this.settingsManager.getQuietStartup() === false;
     }
@@ -1433,7 +1520,7 @@ export class InteractiveMode {
             const skillDiagnostics = skillsResult.diagnostics;
             if (skillDiagnostics.length > 0) {
                 const warningLines = () => this.formatDiagnostics(skillDiagnostics, sourceInfos);
-                this.loadedResourcesContainer.addChild(new ThemedText(() => `${theme.fg("warning", "[Skill conflicts]")}\n${warningLines()}`, 0, 0));
+                this.loadedResourcesContainer.addChild(new ThemedText(() => `${theme.fg("warning", "[Skill warnings]")}\n${warningLines()}`, 0, 0));
                 this.loadedResourcesContainer.addChild(new Spacer(1));
             }
             const promptDiagnostics = promptsResult.diagnostics;
@@ -1896,14 +1983,12 @@ export class InteractiveMode {
         this.renderWidgets();
     }
     resetExtensionUI() {
-        if (this.extensionSelector) {
-            this.hideExtensionSelector();
-        }
-        if (this.extensionInput) {
-            this.hideExtensionInput();
-        }
-        if (this.extensionEditor) {
-            this.hideExtensionEditor();
+        if (this.extensionDialogs.length > 0) {
+            for (const dialog of this.extensionDialogs) {
+                dialog.component.dispose?.();
+            }
+            this.extensionDialogs = [];
+            this.showTopExtensionDialog();
         }
         this.ui.hideOverlay();
         this.clearExtensionTerminalInputListeners();
@@ -2104,6 +2189,35 @@ export class InteractiveMode {
         };
     }
     /**
+     * Show an extension dialog in the editor slot.
+     * Dialogs form a stack: a new dialog hides the visible one, and closing the visible dialog shows
+     * the previous one again. Every dialog stays answerable, so no dialog promise is left pending,
+     * and dialogs opened from inside another dialog (for example a confirm from a custom component) work.
+     */
+    pushExtensionDialog(component, blocked) {
+        this.disposeActiveSelector();
+        this.extensionDialogs.push({ component, blocked });
+        this.showTopExtensionDialog();
+    }
+    /** Remove an extension dialog. If it was visible, show the previous dialog or the editor. */
+    removeExtensionDialog(component) {
+        const index = this.extensionDialogs.findIndex((dialog) => dialog.component === component);
+        if (index === -1)
+            return;
+        this.extensionDialogs.splice(index, 1);
+        if (index === this.extensionDialogs.length)
+            this.showTopExtensionDialog();
+    }
+    showTopExtensionDialog() {
+        const top = this.extensionDialogs.at(-1);
+        const component = top?.component ?? this.editor;
+        this.editorContainer.clear();
+        this.editorContainer.addChild(component);
+        this.ui.setFocus(component);
+        this.programStatus.setBlocked("extension-dialog", top?.blocked);
+        this.ui.requestRender();
+    }
+    /**
      * Show a selector for extensions.
      */
     showExtensionSelector(title, options, opts, blocked = { kind: "question", message: title }) {
@@ -2112,40 +2226,17 @@ export class InteractiveMode {
                 resolve(undefined);
                 return;
             }
-            const onAbort = () => {
-                this.hideExtensionSelector();
-                resolve(undefined);
-            };
-            opts?.signal?.addEventListener("abort", onAbort, { once: true });
-            this.extensionSelector = new ExtensionSelectorComponent(title, options, (option) => {
+            const finish = (option) => {
                 opts?.signal?.removeEventListener("abort", onAbort);
-                this.hideExtensionSelector();
+                selector.dispose();
+                this.removeExtensionDialog(selector);
                 resolve(option);
-            }, () => {
-                opts?.signal?.removeEventListener("abort", onAbort);
-                this.hideExtensionSelector();
-                resolve(undefined);
-            }, { tui: this.ui, timeout: opts?.timeout, onToggleToolsExpanded: () => this.toggleToolOutputExpansion() });
-            this.disposeActiveSelector();
-            this.editorContainer.clear();
-            this.editorContainer.addChild(this.extensionSelector);
-            this.ui.setFocus(this.extensionSelector);
-            // Extension dialogs share the editor slot: opening one replaces the status of a displaced one.
-            this.programStatus.setBlocked("extension-dialog", blocked);
-            this.ui.requestRender();
+            };
+            const onAbort = () => finish(undefined);
+            opts?.signal?.addEventListener("abort", onAbort, { once: true });
+            const selector = new ExtensionSelectorComponent(title, options, (option) => finish(option), () => finish(undefined), { tui: this.ui, timeout: opts?.timeout, onToggleToolsExpanded: () => this.toggleToolOutputExpansion() });
+            this.pushExtensionDialog(selector, blocked);
         });
-    }
-    /**
-     * Hide the extension selector.
-     */
-    hideExtensionSelector() {
-        this.extensionSelector?.dispose();
-        this.editorContainer.clear();
-        this.editorContainer.addChild(this.editor);
-        this.extensionSelector = undefined;
-        this.programStatus.setBlocked("extension-dialog", undefined);
-        this.ui.setFocus(this.editor);
-        this.ui.requestRender();
     }
     /**
      * Show a confirmation dialog for extensions.
@@ -2170,70 +2261,30 @@ export class InteractiveMode {
                 resolve(undefined);
                 return;
             }
-            const onAbort = () => {
-                this.hideExtensionInput();
-                resolve(undefined);
-            };
-            opts?.signal?.addEventListener("abort", onAbort, { once: true });
-            this.extensionInput = new ExtensionInputComponent(title, placeholder, (value) => {
+            const finish = (value) => {
                 opts?.signal?.removeEventListener("abort", onAbort);
-                this.hideExtensionInput();
+                input.dispose();
+                this.removeExtensionDialog(input);
                 resolve(value);
-            }, () => {
-                opts?.signal?.removeEventListener("abort", onAbort);
-                this.hideExtensionInput();
-                resolve(undefined);
-            }, { tui: this.ui, timeout: opts?.timeout });
-            this.disposeActiveSelector();
-            this.editorContainer.clear();
-            this.editorContainer.addChild(this.extensionInput);
-            this.ui.setFocus(this.extensionInput);
-            this.programStatus.setBlocked("extension-dialog", { kind: "question", message: title });
-            this.ui.requestRender();
+            };
+            const onAbort = () => finish(undefined);
+            opts?.signal?.addEventListener("abort", onAbort, { once: true });
+            const input = new ExtensionInputComponent(title, placeholder, (value) => finish(value), () => finish(undefined), { tui: this.ui, timeout: opts?.timeout });
+            this.pushExtensionDialog(input, { kind: "question", message: title });
         });
-    }
-    /**
-     * Hide the extension input.
-     */
-    hideExtensionInput() {
-        this.extensionInput?.dispose();
-        this.editorContainer.clear();
-        this.editorContainer.addChild(this.editor);
-        this.extensionInput = undefined;
-        this.programStatus.setBlocked("extension-dialog", undefined);
-        this.ui.setFocus(this.editor);
-        this.ui.requestRender();
     }
     /**
      * Show a multi-line editor for extensions (with Ctrl+G support).
      */
     showExtensionEditor(title, prefill) {
         return new Promise((resolve) => {
-            this.extensionEditor = new ExtensionEditorComponent(this.ui, this.keybindings, title, prefill, (value) => {
-                this.hideExtensionEditor();
+            const finish = (value) => {
+                this.removeExtensionDialog(editor);
                 resolve(value);
-            }, () => {
-                this.hideExtensionEditor();
-                resolve(undefined);
-            }, undefined, this.settingsManager.getExternalEditorCommand());
-            this.disposeActiveSelector();
-            this.editorContainer.clear();
-            this.editorContainer.addChild(this.extensionEditor);
-            this.ui.setFocus(this.extensionEditor);
-            this.programStatus.setBlocked("extension-dialog", { kind: "question", message: title });
-            this.ui.requestRender();
+            };
+            const editor = new ExtensionEditorComponent(this.ui, this.keybindings, title, prefill, (value) => finish(value), () => finish(undefined), undefined, this.settingsManager.getExternalEditorCommand());
+            this.pushExtensionDialog(editor, { kind: "question", message: title });
         });
-    }
-    /**
-     * Hide the extension editor.
-     */
-    hideExtensionEditor() {
-        this.editorContainer.clear();
-        this.editorContainer.addChild(this.editor);
-        this.extensionEditor = undefined;
-        this.programStatus.setBlocked("extension-dialog", undefined);
-        this.ui.setFocus(this.editor);
-        this.ui.requestRender();
     }
     /**
      * Set a custom editor component from an extension.
@@ -2243,8 +2294,12 @@ export class InteractiveMode {
         this.editorComponentFactory = factory;
         // Save text from current editor before switching
         const currentText = this.editor.getText();
-        this.disposeActiveSelector();
-        this.editorContainer.clear();
+        // An open extension dialog keeps the editor slot; the new editor is shown when the last dialog closes.
+        const dialogOpen = this.extensionDialogs.length > 0;
+        if (!dialogOpen) {
+            this.disposeActiveSelector();
+            this.editorContainer.clear();
+        }
         if (factory) {
             // Create the custom editor with tui, theme, and keybindings
             const newEditor = factory(this.ui, getEditorTheme(), this.keybindings);
@@ -2295,7 +2350,8 @@ export class InteractiveMode {
             this.defaultEditor.setText(currentText);
             this.editor = this.defaultEditor;
         }
-        this.editorContainer.addChild(this.editor);
+        if (!dialogOpen)
+            this.editorContainer.addChild(this.editor);
         if (this.activeStatusIndicator) {
             this.statusContainer.clear();
             this.activeWorkingIndicatorEmbedded = this.setEditorWorkingStatusIndicator(this.activeStatusIndicator);
@@ -2303,7 +2359,8 @@ export class InteractiveMode {
                 this.statusContainer.addChild(this.activeStatusIndicator);
             }
         }
-        this.ui.setFocus(this.editor);
+        if (!dialogOpen)
+            this.ui.setFocus(this.editor);
         this.ui.requestRender();
     }
     /**
@@ -2324,17 +2381,16 @@ export class InteractiveMode {
     async showExtensionCustom(factory, options) {
         const savedText = this.editor.getText();
         const isOverlay = options?.overlay ?? false;
-        const restoreEditor = () => {
-            this.editorContainer.clear();
-            this.editorContainer.addChild(this.editor);
-            this.editor.setText(savedText);
-            this.ui.setFocus(this.editor);
-            this.ui.requestRender();
-        };
         return new Promise((resolve, reject) => {
             let component;
             let overlayHandle;
             let closed = false;
+            const restoreEditor = () => {
+                if (component)
+                    this.removeExtensionDialog(component);
+                this.editor.setText(savedText);
+                this.ui.requestRender();
+            };
             const close = (result) => {
                 if (closed)
                     return;
@@ -2368,19 +2424,15 @@ export class InteractiveMode {
                             return opts;
                         }
                         // Fallback: use component's width property if available
-                        const w = component.width;
+                        const w = c.width;
                         return w ? { width: w } : undefined;
                     };
-                    overlayHandle = this.ui.showOverlay(component, resolveOptions());
+                    overlayHandle = this.ui.showOverlay(c, resolveOptions());
                     // Expose handle to caller for visibility control
                     options?.onHandle?.(overlayHandle);
                 }
                 else {
-                    this.disposeActiveSelector();
-                    this.editorContainer.clear();
-                    this.editorContainer.addChild(component);
-                    this.ui.setFocus(component);
-                    this.ui.requestRender();
+                    this.pushExtensionDialog(c, options?.blocked);
                 }
             })
                 .catch((err) => {
@@ -3201,12 +3253,12 @@ export class InteractiveMode {
                         // Render user message separately if present
                         if (skillBlock.userMessage) {
                             this.chatContainer.addChild(new Spacer(1));
-                            const userComponent = new UserMessageComponent(skillBlock.userMessage, this.getMarkdownThemeWithSettings(), this.outputPad, this.getMarkdownTransformers());
+                            const userComponent = new UserMessageComponent(skillBlock.userMessage, this.getMarkdownThemeWithSettings(), this.outputPad, this.getMarkdownTransformers(), options?.messageId, options?.timestamp);
                             this.chatContainer.addChild(userComponent);
                         }
                     }
                     else {
-                        const userComponent = new UserMessageComponent(textContent, this.getMarkdownThemeWithSettings(), this.outputPad, this.getMarkdownTransformers());
+                        const userComponent = new UserMessageComponent(textContent, this.getMarkdownThemeWithSettings(), this.outputPad, this.getMarkdownTransformers(), options?.messageId, options?.timestamp);
                         this.chatContainer.addChild(userComponent);
                     }
                     if (options?.populateHistory) {
@@ -3216,7 +3268,7 @@ export class InteractiveMode {
                 break;
             }
             case "assistant": {
-                const assistantComponent = new AssistantMessageComponent(message, this.hideThinkingBlock, this.getMarkdownThemeWithSettings(), this.hiddenThinkingLabel, this.outputPad, this.getMarkdownTransformers());
+                const assistantComponent = new AssistantMessageComponent(message, this.hideThinkingBlock, this.getMarkdownThemeWithSettings(), this.hiddenThinkingLabel, this.outputPad, this.getMarkdownTransformers(), options?.messageId, options?.timestamp);
                 this.chatContainer.addChild(assistantComponent);
                 break;
             }
@@ -3229,7 +3281,7 @@ export class InteractiveMode {
             }
         }
     }
-    renderSessionItems(items, options = {}) {
+    renderSessionItems(items, messageMeta, options = {}) {
         this.pendingTools.clear();
         const renderedPendingTools = new Map();
         // Cache misses are not persisted, unlike successful cache-warming usage.
@@ -3257,7 +3309,11 @@ export class InteractiveMode {
             const message = item;
             // Assistant messages need special handling for tool calls
             if (message.role === "assistant") {
-                this.addMessageToChat(message);
+                const meta = messageMeta?.get(message);
+                this.addMessageToChat(message, {
+                    messageId: meta?.id,
+                    timestamp: meta?.timestamp,
+                });
                 // Render tool call components
                 for (const content of message.content) {
                     if (content.type === "toolCall") {
@@ -3303,7 +3359,12 @@ export class InteractiveMode {
             }
             else {
                 // All other messages use standard rendering
-                this.addMessageToChat(message, options);
+                const meta = messageMeta?.get(message);
+                this.addMessageToChat(message, {
+                    ...options,
+                    messageId: meta?.id,
+                    timestamp: meta?.timestamp,
+                });
             }
         }
         for (const [toolCallId, component] of renderedPendingTools) {
@@ -3321,17 +3382,21 @@ export class InteractiveMode {
         // Selection coordinates point into the transcript being replaced (#9311).
         if (this.renderer instanceof TuiAltScreen)
             this.renderer.resetTextSelection();
+        const messageMeta = new Map();
         const items = entries.flatMap((entry) => {
             if (entry.type === "custom" || (entry.type === "usage" && entry.kind === "cache_warm")) {
                 return [entry];
             }
             const messages = sessionEntryToContextMessages(entry);
+            for (const msg of messages) {
+                messageMeta.set(msg, { id: entry.id, timestamp: entry.timestamp });
+            }
             if ((entry.type === "compaction" || entry.type === "branch_summary") && entry.usage && messages.length > 0) {
                 return [...messages, { type: "compaction_cost", kind: entry.type, usage: entry.usage }];
             }
             return messages;
         });
-        this.renderSessionItems(items, options);
+        this.renderSessionItems(items, messageMeta, options);
     }
     addCacheWarmingUsage(entry) {
         if (!this.settingsManager.getShowCacheMissNotices())
@@ -3779,6 +3844,9 @@ export class InteractiveMode {
             });
             if (result.status === "complete") {
                 this.editor.setText(result.content);
+            }
+            else {
+                this.showStatus(result.message);
             }
         }
         finally {

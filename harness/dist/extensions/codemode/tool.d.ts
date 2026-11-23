@@ -26,6 +26,7 @@ import { type Static, Type } from "typebox";
 import type { ToolDefinition, ToolNamespace } from "../../core/extensions/types.ts";
 import type { ModelRegistry } from "../../core/model-registry.ts";
 import type { CodemodeMode } from "../../core/settings-manager.ts";
+import { type TypeBoxAgentTool } from "../../core/tools/tool-definition-wrapper.ts";
 export declare const CODEMODE_TOOL_NAME = "codemode";
 /** Custom entry type holding one script's `store()` writes: {@link CodemodeStoreEntryData}. */
 export declare const CODEMODE_STORE_ENTRY_TYPE = "codemode-store";
@@ -120,5 +121,5 @@ export declare function createCodemodeToolDefinition(options?: CodemodeToolOptio
  * Create the codemode tool as an AgentTool. The description lists the given tools; the script can
  * call whatever tools the agent loop provides at execution time.
  */
-export declare function createCodemodeTool(tools?: readonly AgentTool<any>[], options?: CodemodeToolOptions): AgentTool<typeof codemodeSchema>;
+export declare function createCodemodeTool(tools?: readonly AgentTool<any>[], options?: CodemodeToolOptions): TypeBoxAgentTool<typeof codemodeSchema>;
 //# sourceMappingURL=tool.d.ts.map

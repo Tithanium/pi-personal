@@ -8,6 +8,7 @@ interface UserMessageItem {
  * Custom user message list component with selection
  */
 declare class UserMessageList implements Component {
+    readonly capturesViewportInput: boolean;
     private messages;
     private selectedIndex;
     onSelect?: (entryId: string) => void;

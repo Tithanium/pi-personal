@@ -41,9 +41,11 @@ previous state). It does: backup branch → replace `harness/` with the live pi
 package → rebuild `dot-pi/agent/` from the live config (excluding sessions/npm/
 backups/.git) → refresh the shipped npm manifests (package.json + package-lock.json
 + `.npmrc`, the `legacy-peer-deps=true` flag the lock was generated under) and
-`dot-pi/rag/config.json` → mask the live ALAN key in the COPIED `models.json` and
-scrub the key prefix from the COPIED `VERIFIED_FACTS.md` (the live source files are
-never touched).
+`dot-pi/rag/config.json` → mask the live ALAN key in the COPIED `models.json`, then
+scrub the key + its 10-12 char prefix from EVERY text file in the copy (backup
+folders ship with the config and re-embed the prefix). The live source files are
+never touched. All deep file sweeps use `cmd dir /s /b` / `cmd del /s` — NEVER
+`Get-ChildItem -Recurse [-Filter]`, which StackOverflow-crashes on this box.
 
 ```powershell
 $REPO      = "C:\Users\connessn\pi-personal"
@@ -71,31 +73,47 @@ Remove-Item "$dst\*.bak*" -Force -ErrorAction SilentlyContinue
 Remove-Item "$dst\models_back.json" -Force -ErrorAction SilentlyContinue
 Remove-Item "$dst\auth.json" -Force -ErrorAction SilentlyContinue
 Remove-Item "$dst\models-store.json" -Force -ErrorAction SilentlyContinue
-Get-ChildItem $dst -Recurse -Filter *.log -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+# HARD TRAP (2026-10-21: a full Step-1 run died here with StackOverflowException,
+# before masking ran): NEVER `Get-ChildItem -Recurse [-Filter] $dst` on this box —
+# `cmd del /s` does the same sweep safely (verified), and cmd `dir /s /b` verifies it.
+cmd /c "del /s /q `"$dst\*.log`"" | Out-Null
+$logsLeft = cmd /c "dir /s /b `"$dst\*.log`"" 2>$null | Where-Object { $_ -match '\.log$' -and (Test-Path -LiteralPath $_) }
+if ($logsLeft) { throw "comit_pi: *.log still present under $dst -> $($logsLeft -join '; ')" }
 
-# (d) mask the live ALAN key (read it from the LIVE source, mask the COPY only)
-$utf8 = New-Object System.Text.UTF8Encoding($false)
-$mj   = "$dst\models.json"
+# (d) mask the live ALAN key in the COPY (read from the LIVE source, write the copy only)
+$utf8    = New-Object System.Text.UTF8Encoding($false)
+$realKey = ""
+$mj      = "$dst\models.json"
 if (Test-Path $mj) {
   $raw = [System.IO.File]::ReadAllText($mj)
-  $key = ([regex]::Match($raw, '"apiKey"\s*:\s*"([^"]+)"')).Groups[1].Value
-  if ($key -and $key -ne "sk-REMPLACEZ_PAR_VOTRE_CLE") {
-    $raw = $raw.Replace($key, "sk-REMPLACEZ_PAR_VOTRE_CLE")
-    [System.IO.File]::WriteAllText($mj, $raw, $utf8)
-    # scrub the documented key prefix from the copied memory file (handle the
-    # 10-11 char prefixes people tend to write in facts; longest first)
-    $vf = "$dst\VERIFIED_FACTS.md"
-    if (Test-Path $vf) {
-      $v = [System.IO.File]::ReadAllText($vf)
-      $changed = $false
-      foreach ($n in 12,11,10) {
-        $p = $key.Substring(0, [Math]::Min($n, $key.Length))
-        if ($v.Contains($p)) { $v = $v.Replace($p, "sk-REDACTED"); $changed = $true }
-      }
-      if ($changed) { [System.IO.File]::WriteAllText($vf, $v, $utf8) }
-    }
-    Write-Output "masked live key in copy"
+  $realKey = ([regex]::Match($raw, '"apiKey"\s*:\s*"([^"]+)"')).Groups[1].Value
+  if ($realKey -and $realKey -ne "sk-REMPLACEZ_PAR_VOTRE_CLE") {
+    [System.IO.File]::WriteAllText($mj, $raw.Replace($realKey, "sk-REMPLACEZ_PAR_VOTRE_CLE"), $utf8)
+    Write-Output "masked live key in copy of models.json"
   } else { Write-Output "models.json already masked / no key" }
+}
+
+# (d2) scrub the key + its 10/11/12 char prefix from EVERY text file in the copy.
+#       The copy ships WHOLE backup folders (e.g. dot-pi/agent/casing-backup-20261017/
+#       VERIFIED_FACTS.md) that re-embed the documented prefix — scrubbing only the
+#       top-level VERIFIED_FACTS.md let those through to a G5 WARN (2026-10-21).
+#       Enumerate with `cmd dir /s /b`: `Get-ChildItem -Recurse [-Filter]` crashes this box.
+if ($realKey -and $realKey.Length -ge 10) {
+  $prefixes = foreach ($n in 12,11,10) { $realKey.Substring(0, [Math]::Min($n, $realKey.Length)) }
+  $files = @()
+  foreach ($pat in "*.md","*.json","*.txt") {
+    $files += cmd /c "dir /s /b `"$dst\$pat`"" 2>$null | Where-Object { $_ -match '\.(md|json|txt)$' -and (Test-Path -LiteralPath $_) }
+  }
+  $scrubbed = 0
+  foreach ($f in ($files | Select-Object -Unique)) {
+    $raw = [System.IO.File]::ReadAllText($f)
+    $new = $raw.Replace($realKey, "sk-REDACTED")
+    if ([System.IO.Path]::GetExtension($f) -ieq ".md") {
+      foreach ($p in $prefixes) { if ($new.Contains($p)) { $new = $new.Replace($p, "sk-REDACTED") } }
+    }
+    if ($new -ne $raw) { [System.IO.File]::WriteAllText($f, $new, $utf8); $scrubbed++; Write-Output "scrubbed: $f" }
+  }
+  Write-Output "d2: $scrubbed file(s) scrubbed of live key/prefix"
 }
 Write-Output "PI VERSION = $piVer"
 
@@ -161,10 +179,18 @@ $hv    = (Get-Content "harness\package.json" -Raw | ConvertFrom-Json).version
 if ($hv -eq $piVer) { Write-Output "G3 PASS: harness=$hv == live=$piVer" } else { Write-Output "G3 FAIL: harness=$hv live=$piVer" }
 
 # G4 (HARD) no session/cache/litter blobs staged
-$g4 = git ls-files --cached | Where-Object { $_ -match 'map_folder\.md$|(^|/)sessions/|(^|/)npm/|\.db$|(^|/)rag(' }
-if ($g4) { Write-Output "G4 FAIL: litter staged -> $($g4 -join '; ')" } else { Write-Output "G4 PASS: no sessions/npm/rag.db/map_folder staged" }
+#   FIX 2026-10-21: the shipped pattern had an unmatched '(' so -match THREW inside
+#   Where-Object, the filter returned nothing and G4 "passed" VACUOUSLY. The pattern
+#   must compile — the try/catch pre-flight below re-proves it on every run. The
+#   node_modules exemption is required: the only sessions/ content is the vendored pi
+#   SDK fixture set (207 paths under harness/node_modules, already tracked and legit).
+$litterRe = 'map_folder\.md$|(^|/)sessions/|(^|/)npm/|\.db$|(^|/)rag/(?!config\.json$)'
+try { $null = [regex]::new($litterRe) } catch { Write-Output "G4 FAIL: gate regex invalid -> $($_.Exception.Message)"; throw "comit_pi STOPPED: G4 gate regex does not compile" }
+$g4 = git ls-files --cached | Where-Object { $_ -notmatch '(^|/)node_modules/' -and $_ -match $litterRe }
+if ($g4) { Write-Output "G4 FAIL: litter staged -> $($g4 -join '; ')" } else { Write-Output "G4 PASS: no sessions/npm/rag-litter/db/map_folder staged" }
 
-# G5 (WARN) key prefix still present in staged tree (informational; scrub VERIFIED_FACTS if so)
+# G5 (WARN) key prefix still present in staged tree — should now be empty thanks to
+#           the 1(d2) whole-copy scrub; if it fires, follow the G5 rule in Rules below
 $g5 = (git grep --cached -I -l $prefix 2>$null)
 if ($g5) { Write-Output "G5 WARN: prefix present in staged -> $g5 (scrub then re-stage)" } else { Write-Output "G5 PASS: no key prefix staged" }
 
@@ -236,3 +262,14 @@ local HEAD. Never print the live API key or its full value in the report.
   LIVE `~/.pi/agent/npm/.npmrc` missing, create it there once with the exact line
   `legacy-peer-deps=true` (plain npm config, no secret), then re-run from step 1:
   the lock in that folder is only valid under that flag (G7/G8 enforce it).
+- Deep file sweeps (anything walking `$dst`, which mirrors `node_modules`) must use
+  `cmd /c "dir /s /b"` / `cmd /c "del /s /q"` — `Get-ChildItem -Recurse [-Filter]`
+  dies with StackOverflowException on this box (it killed a full Step-1 run on
+  2026-10-21, before masking had run).
+- A gate that pattern-matches staged paths must use a regex that COMPILES: an invalid
+  pattern fails silently inside `Where-Object` and the gate reports a vacuous PASS.
+  Every such gate starts with `try { $null = [regex]::new($re) } catch { throw ... }`.
+- Backups copied inside `dot-pi/agent/` (e.g. `casing-backup-*/VERIFIED_FACTS.md`)
+  may re-embed the key prefix — that is why step 1(d2) scrubs the whole copy, not just
+  the top-level memory file. If G5 WARNs, scrub the reported files under `$dst` (never
+  the live machine), `git add -A` + `git add -f dot-pi/agent/models.json`, re-run Step 3.

@@ -1,6 +1,6 @@
-import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { type Static, Type } from "typebox";
 import type { ToolDefinition } from "../extensions/types.ts";
+import { type TypeBoxAgentTool } from "./tool-definition-wrapper.ts";
 import { type TruncationResult } from "./truncate.ts";
 declare const grepSchema: Type.TObject<{
     pattern: Type.TString;
@@ -36,6 +36,6 @@ export interface GrepToolOptions {
     operations?: GrepOperations;
 }
 export declare function createGrepToolDefinition(cwd: string, options?: GrepToolOptions): ToolDefinition<typeof grepSchema, GrepToolDetails | undefined>;
-export declare function createGrepTool(cwd: string, options?: GrepToolOptions): AgentTool<typeof grepSchema>;
+export declare function createGrepTool(cwd: string, options?: GrepToolOptions): TypeBoxAgentTool<typeof grepSchema>;
 export {};
 //# sourceMappingURL=grep.d.ts.map

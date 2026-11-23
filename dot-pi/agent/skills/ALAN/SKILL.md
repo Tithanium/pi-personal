@@ -10,8 +10,10 @@ description: Operates the ALAN (UGA) OpenAI-compatible model service from pi —
 **Active implementation** = one self-contained TypeScript extension:
 `C:\Users\connessn\.pi\agent\extensions\ALAN_connector\index.ts` (~25.6 KB).
 It is a **single file**. No powershell scripts, no `probe_result.json`, no `config.ps1`, no
-external log files. It may create exactly one local secret at runtime:
-`api_config.json` **next to `index.ts`** (inside the same `ALAN_connector/` folder).
+external log files. At runtime it creates two files **next to `index.ts`** (inside the same
+`ALAN_connector/` folder):
+- `api_config.json` — the one local SECRET (persists the API key)
+- `alan_models_report.txt` — NON-secret model report (list + main properties), rewritten on every run
 
 **Reference / legacy** (the TS code is derived from these; they are NOT executed by the
 command today) = the ALAN toolkit folder:
@@ -65,21 +67,36 @@ Base URL: `ALAN_BASE_URL` env var, else the built-in default
   20 s `AbortController` timeout. Non-2xx → throws `Alan API request failed with HTTP <status>`.
 - Response list extraction: `resp.data` → `resp.models` → the body itself if it is an array.
   Empty / no entry with a non-blank string `id` → hard error.
-- Per model:
+- Per model (verified 2026-11-23 against the live list):
   - `id` (string), `name` (optional string)
-  - `contextWindow` — first positive int among aliases `context_length, context_window,
-    contextWindow, max_context_length, n_ctx, max_model_len, max_position_embeddings`,
-    else the same search inside sub-objects `meta, info, model_info, params, parameters, openai`,
-    else **32768**. **The real Alan field is `max_model_len`** (e.g. 262144 for Qwen3.8-27B).
-  - `maxTokens` — first positive int among `max_tokens, max_completion_tokens, max_output_tokens,
-    maxTokens, max_new_tokens` (+ same sub-objects), else **32768**. **Never found on Alan today**
-    → the 32768 fallback is what actually gets written.
+  - `contextWindow` — first positive int among `max_input_tokens` (**the real Alan field**, e.g.
+    262144 for qwen-3.8-27b), then `context_length, context_window, contextWindow,
+    max_context_length, n_ctx, max_model_len, max_position_embeddings`, else the same search
+    inside sub-objects `meta, info, model_info, params, parameters, openai`, else **32768**.
+    (Before the `max_input_tokens` alias, every model wrongly fell back to 32768.)
+  - `maxTokens` — first positive int among `max_output_tokens` (**real Alan field**, top-level AND
+    mirrored in `openai.*`), then `max_tokens, max_completion_tokens, maxTokens, max_new_tokens`
+    (+ same sub-objects), else **32768**.
+  - `vision` — bool from `info.meta.capabilities.vision`. **Advertised for EVERY entry today**
+    (even `ares-bge-m3`, an embedding model) → treat as indicative, verify by use.
+  - `capabilities` — sorted list of enabled flags from any `capabilities` record
+    (`builtin_tools, citations, code_interpreter, file_context, file_upload, image_generation,
+    memory, status_updates, terminal, vision, web_search`)
+  - `baseModelId` — `info.base_model_id` (derivatives; today only `albator` → `gpt-oss-120b`)
+  - `preset` — bool (`preset`, admin-created Open WebUI model; true only for `albator` today)
+  - `active` — `is_active` / `info.is_active`
+  - `ownedBy` / `provider` — `owned_by` (`openai`) / `provider` (`litellm`)
+  - `created` — date (UTC) from top-level `created` epoch (a number, not a string; e.g.
+    qwen-3.8-27b → 2023-02-28), fallback `info.created_at`
 
 ### 1.4 Model selection
 
 - TUI (`ctx.hasUI` and more than one model): a `ctx.ui.custom` picker, 10 visible rows,
   `↑/↓` navigate, `Enter` select, `Esc` cancel (cancel = "nothing written", no error).
-  Label per row: `<name>  (<id>) (<Nk>)` or `<id> (<Nk>)` when name==id.
+  Label per row: `<id>  (<name>)  (<IN> in / <OUT> out)` (+ ` · vision` when the gateway
+  advertises image input). The leading `<id>  (<name>)` is shaped like a pi `/model` row; the
+  parenthesised limits are the extra info `/model` does not show. Units = pi's `formatTokenCount`
+  (base 1000, `K`/`M`: 262144 → `262.1K`), identical to `pi --list-models` columns.
 - Headless, or exactly one model: selects index 0.
 
 ### 1.5 Config write (merge, backup, verify)
@@ -94,9 +111,24 @@ Into `~/.pi/agent/models.json` (merge — other providers preserved byte-for-byt
   "models": [ { "id": "...", "name": "<display>", "contextWindow": N, "maxTokens": N } ]
 }}
 ```
-- `name` is `displayModelName`: `<name>  (<id>) (<Nk>)` (or `<id> (<Nk>)` when name==id);
-  any pre-existing `(<Nk>)` suffix is stripped first (idempotent). **The `(Nk)` is display-only**;
-  `contextWindow` (tokens) is the source of truth.
+- `name` is `displayModelName(id, name, modelSpecs(m))` = `"<distinct gateway name> · <IN> in / <OUT> out[ · vision?]"`.
+  The gateway/alias part is kept **only when it has words the id does not** — a local replica of pi's
+  `getDistinctModelName()` (`dist/modes/interactive/model-search.js`), so nothing pi would hide is
+  written. The id is never echoed.
+- The vision marker is **`vision?` with a question mark**, and that is deliberate: the gateway sets
+  `info.meta.capabilities.vision` on EVERY entry (the embedding model `ares-bge-m3` included) and
+  the connector does **not** write `input: ["text","image"]` from it, so pi still refuses image
+  attachments and `pi --list-models` keeps `images = no`. A bare `vision` would claim a capability
+  pi cannot honour; `vision?` reads as "advertised, unverified". If you ever verify a model really
+  accepts images, set `input: ["text","image"]` by hand **and** then the marker can become a claim.
+- **The specs must live in `name`**: pi's `/model` row is literally
+  `→ ✓ <id> (<name>) [provider] · default` (plus a `Model Name: <name>` footer and the search text)
+  and shows **no** contextWindow, maxTokens or image flag — there is **no setting** to add them
+  (`dist/modes/interactive/components/model-selector.js` line 275). So `name` is the only channel
+  that gets output size + vision into `/model`; it also makes them searchable (`/model vision`).
+  The status bar is unaffected (it prints `model.id`, `components/footer.js`). A name with no specs
+  (`"<name>"` alone) is the pre-2026-11-23 behaviour and makes `/model` hide the limits — do not
+  revert to it. `pi --list-models` stays the tabular view.
 - The previous `alan` provider object is shallow-copied then its `baseUrl/api/apiKey/models`
   keys are deleted and re-set (other unknown `alan` keys survive).
 
@@ -126,10 +158,32 @@ and restore removes it in that case.
 - Headless → the same line via `console.log`. There is no external log file.
 - Errors always `throw new Error(...)` (they surface as extension errors), and name what failed.
 
-### 1.7 Live state snapshot (2026-10-14)
+### 1.7 Live state snapshot (probed 2026-11-23)
 
 `~/.pi/agent/models.json` → `providers.alan.baseUrl=https://alan.univ-grenoble-alpes.fr/api`,
-`api=openai-completions`, 15 models written; `settings.json` `defaultModel=qwen-3.8-27b`.
+`api=openai-completions`; `settings.json` `defaultProvider=alan`,
+`defaultModel=qwen-3.8-27b`. Written models: 10 (the live gateway list varies between calls —
+10 vs 15 entries observed within minutes on 2026-11-23, the 15-entry variant adds `ILAAS/*`
+entries). NOTE: the stored `contextWindow` values were the old 32768 fallbacks (written before
+the `max_input_tokens` fix); the next `/ALAN_connector` run rewrites the REAL limits
+(qwen-3.8-27b 262144/262144, gemma-4-31b 128000, gpt-oss-120b 128000, mistral-small-4-119b
+65536, DeepSeek-V4.1-Flash 1048576, ARES/alan-transcript 448, ares-bge-m3 8192).
+
+### 1.8 Model report file (non-secret)
+
+On every run, right after the probe (BEFORE the picker), the connector rewrites
+`~/.pi/agent/extensions/ALAN_connector/alan_models_report.txt` with the full probed list and,
+per model: `id`, `name`, `contextWindow` (+ `(Nk)`), `maxTokens` (+ `(Nk)`), `vision`,
+`capabilities`, `derived from` (base_model_id), `active`, `created`, `owned_by`/`provider` —
+plus a field legend and a list of what the gateway does NOT expose (pricing, rate limits, GPU,
+latency, benchmarks). The `(Nk)` values use pi's `formatTokenCount` (base 1000), so they match
+`pi --list-models`. The sibling connector's report is `albert_models_report.txt`
+(`ALBERT_connector/`), same rules plus costs/aliases and the `/me` rate limits.
+
+- The file NEVER contains the API key; `api_config.json` remains the only secret.
+- It is written even when the picker is cancelled (read-only artifact, not a config write) and
+  the result/cancel line prints its path.
+- A write failure is non-fatal — the report is an extra artifact, the connector still proceeds.
 
 ---
 
@@ -190,7 +244,9 @@ Consequences:
 - The curated gateway allows **GET list + POST inference** and nothing else. Any POST that is not
   chat completion returns 405, unconditionally (browser-like `Origin`/`Referer`/`sec-*` headers do
   not change this — verified).
-- `max_model_len` is the only real context field; there is no `max_tokens` in the list.
+- `max_input_tokens` / `max_output_tokens` (top-level and mirrored under `openai.*`) are the
+  real per-model limit fields in the list; capability flags live in `info.meta.capabilities.*`;
+  `created` is a top-level epoch (2026-11-23 probe).
 
 ---
 
@@ -281,7 +337,8 @@ Get-FileHash "$env:USERPROFILE\.pi\agent\models.json", "$env:USERPROFILE\.pi\age
 
 ### 5.3 Full pi-installation backup (roll back a broken pi version)
 
-The connector only ever covers `models.json`/`settings.json`. To roll back a broken **pi version**,
+The connector only ever covers `models.json`/`settings.json` (plus the non-secret
+`alan_models_report.txt` in its own folder). To roll back a broken **pi version**,
 keep a full snapshot:
 ```powershell
 $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
@@ -308,6 +365,7 @@ connector's backup pair.
       every `/model` open
 - [ ] Hot-apply happened (no restart): the session switched to the picked model; if it did not,
       open `/model` to select — a pi restart is only a fallback
+- [ ] `alan_models_report.txt` exists next to `index.ts` with the full list; it contains NO API key
 - [ ] Model id with slashes: reference it exactly as in `models.json`, e.g.
       `pi --model ARES/Qwen3.8-27B -p "…"`; full form `alan/ARES/Qwen3.8-27B` also resolves
 - [ ] No API key leaked into any log, widget line, or TUI output

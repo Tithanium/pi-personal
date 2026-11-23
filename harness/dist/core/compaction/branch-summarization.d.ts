@@ -4,10 +4,10 @@
  * When navigating to a different point in the session tree, this generates
  * a summary of the branch being left so context isn't lost.
  */
-import type { AgentMessage, StreamFn } from "@earendil-works/pi-agent-core";
+import type { AgentMessage, StreamFn, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { RetryCallbacks, RetryPolicy } from "@earendil-works/pi-ai";
 import type { Model, Usage } from "@earendil-works/pi-ai/compat";
-import type { ReadonlySessionManager, SessionEntry } from "../session-manager.ts";
+import { type ReadonlySessionManager, type SessionEntry } from "../session-manager.ts";
 import { type FileOperations } from "./utils.ts";
 export interface BranchSummaryResult {
     summary?: string;
@@ -48,6 +48,8 @@ export interface GenerateBranchSummaryOptions {
     env?: Record<string, string>;
     /** Abort signal for cancellation */
     signal: AbortSignal;
+    /** Thinking level for reasoning-capable models */
+    thinkingLevel?: ThinkingLevel;
     /** Optional custom instructions for summarization */
     customInstructions?: string;
     /** If true, customInstructions replaces the default prompt instead of being appended */

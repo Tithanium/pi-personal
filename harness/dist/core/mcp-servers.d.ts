@@ -76,11 +76,13 @@ export interface McpOAuthConfig {
      */
     clientName?: string;
     /**
-     * How pi identifies itself without `clientId`. `dcr` (default): dynamic client registration. `cimd`:
-     * pi's Client ID Metadata Document on pi.dev, for authorization servers that allow pi by that URL. The
-     * server must support it for public clients, and the callback must use the default path `/callback`.
+     * How pi identifies itself without `clientId`. `auto` (default): pi's Client ID Metadata Document on
+     * pi.dev when the authorization server supports it for public clients, otherwise dynamic client
+     * registration; with `clientName` or a `callbackUrl` other than `/callback` on localhost or 127.0.0.1,
+     * always dynamic client registration. `cimd`: always the document, and sign-in fails without support.
+     * `dcr`: always dynamic client registration.
      */
-    clientRegistration?: "dcr" | "cimd";
+    clientRegistration?: "auto" | "dcr" | "cimd";
     /**
      * Authorization server metadata document (RFC 8414 or OpenID Connect discovery) to use instead of
      * discovery through the server, for servers that advertise a wrong authorization server or none.
@@ -90,6 +92,11 @@ export interface McpOAuthConfig {
 }
 /** Whether a redirect URI can be served by pi's loopback callback server. */
 export declare function isLoopbackRedirectUri(value: string): boolean;
+/**
+ * Whether pi's Client ID Metadata Documents list a redirect URI for the loopback `callbackUrl`: they list
+ * `/callback` on localhost and 127.0.0.1, on any port. Without `callbackUrl`, pi uses such a URI.
+ */
+export declare function isClientMetadataDocumentCallback(callbackUrl: string | undefined): boolean;
 export interface McpHttpServerConfig extends McpServerConfigBase {
     type?: "http";
     url: string;

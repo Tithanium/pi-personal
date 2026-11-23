@@ -1,5 +1,5 @@
-import { ModelThinkingLevelSchema } from "@earendil-works/pi-ai/providers/model-schema";
 import { Type } from "typebox";
+import { ModelThinkingLevelSchema } from "./pi-ai-schemas.js";
 import { SETTINGS_DEFAULTS } from "./settings-defaults.js";
 function nonNegativeSafeInteger(options = {}) {
     return Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER, ...options });
@@ -139,6 +139,9 @@ const SkillsInputSchema = Type.Union([
 export const SettingsSchema = Type.Object({
     $schema: Type.Optional(Type.String({ description: "JSON Schema reference." })),
     lastChangelogVersion: Type.Optional(Type.String()),
+    extensionChangelogVersions: Type.Optional(Type.Record(Type.String(), Type.String(), {
+        description: "Last seen changelog version per extension package.",
+    })),
     defaultProvider: Type.Optional(Type.String()),
     defaultModel: Type.Optional(Type.String()),
     defaultThinkingLevel: Type.Optional(ModelThinkingLevelSchema),
@@ -180,6 +183,10 @@ export const SettingsSchema = Type.Object({
     shellCommandPrefix: Type.Optional(Type.String({ description: "Prefix prepended to every bash command, for example to enable shell aliases." })),
     npmCommand: Type.Optional(Type.Array(Type.String(), {
         description: 'Command used for npm package lookup and installation, in argv form such as ["mise", "exec", "node@20", "--", "npm"].',
+    })),
+    selfUpdateCommand: Type.Optional(Type.Array(Type.String(), {
+        minItems: 1,
+        description: 'Command `pi update` runs to update Pi itself, in argv form such as ["mise", "use", "-g", "npm:{packageName}@{version}"]. Placeholders: {packageName}, {version}, {installSpec}. PI_SELF_UPDATE_COMMAND takes precedence. Global setting only.',
     })),
     collapseChangelog: Type.Optional(Type.Boolean({
         description: "Show the condensed changelog after update; use /changelog for the full changelog.",

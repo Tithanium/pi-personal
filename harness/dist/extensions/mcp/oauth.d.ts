@@ -24,7 +24,7 @@ export interface McpOAuthSettings {
     /** `client_name` for dynamic client registration. Default: `APP_NAME`. */
     clientName?: string;
     /** See `McpOAuthConfig.clientRegistration`. */
-    clientRegistration?: "dcr" | "cimd";
+    clientRegistration?: "auto" | "dcr" | "cimd";
     /** See `McpOAuthConfig.authServerMetadataUrl`. */
     authServerMetadataUrl?: URL;
 }

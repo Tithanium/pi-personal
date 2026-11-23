@@ -13,6 +13,7 @@ interface DefaultModelReference {
  * Component that renders a model selector with search
  */
 export declare class ModelSelectorComponent extends Container implements Focusable {
+    readonly capturesViewportInput: boolean;
     private searchInput;
     private _focused;
     get focused(): boolean;

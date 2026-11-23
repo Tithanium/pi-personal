@@ -196,6 +196,13 @@ export declare function sessionEntryToContextMessages(entry: SessionEntry): Agen
  * compaction entry. Older summarized entries are omitted.
  */
 export declare function buildContextEntries(entries: SessionEntry[], leafId?: string | null, byId?: Map<string, SessionEntry>): SessionEntry[];
+/**
+ * Build the session context from entries using tree traversal.
+ * If leafId is provided, walks from that entry to root.
+ * Handles compaction and branch summaries along the path.
+ */
+/** Project one entry into model-visible messages, applying its latest context edit if any. */
+export declare function projectContextEntry(entry: SessionEntry, edit: ContextEditEntry | undefined): AgentMessage[];
 /** Build provenance-preserving, compaction-aware model context. */
 export declare function buildSessionProjection(entries: SessionEntry[], leafId?: string | null, byId?: Map<string, SessionEntry>): SessionProjection;
 /** Build the finalized model context from the canonical session projection. */

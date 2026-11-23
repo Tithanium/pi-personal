@@ -8,7 +8,9 @@ export declare class UserMessageComponent extends Container {
     private markdownTheme;
     private outputPad;
     private markdownTransformers;
-    constructor(text: string, markdownTheme?: MarkdownTheme, outputPad?: number, markdownTransformers?: readonly MarkdownTransformer[]);
+    private messageId?;
+    private timestamp?;
+    constructor(text: string, markdownTheme?: MarkdownTheme, outputPad?: number, markdownTransformers?: readonly MarkdownTransformer[], messageId?: string, timestamp?: string);
     setOutputPad(padding: number): void;
     private rebuild;
     render(width: number): string[];

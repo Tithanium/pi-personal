@@ -11,93 +11,93 @@
       "models": [
         {
           "id": "albator",
-          "name": "Albator  (albator) (32k)",
+          "name": "32.8K in / 32.8K out · vision?",
           "contextWindow": 32768,
           "maxTokens": 32768
         },
         {
           "id": "ILAAS/.qwen-3.8-27b",
-          "name": "ILAAS/.qwen-3.8-27b (32k)",
+          "name": "32.8K in / 32.8K out · vision?",
           "contextWindow": 32768,
           "maxTokens": 32768
         },
         {
           "id": "ILAAS/.gemma-4-31b",
-          "name": "ILAAS/.gemma-4-31b (32k)",
+          "name": "32.8K in / 32.8K out · vision?",
           "contextWindow": 32768,
           "maxTokens": 32768
         },
         {
           "id": "ILAAS/.llama-3.1-8b",
-          "name": "ILAAS/.llama-3.1-8b (32k)",
+          "name": "32.8K in / 32.8K out · vision?",
           "contextWindow": 32768,
           "maxTokens": 32768
         },
         {
           "id": "ILAAS/.mistral-medium-latest",
-          "name": "ILAAS/.mistral-medium-latest (32k)",
+          "name": "32.8K in / 32.8K out · vision?",
           "contextWindow": 32768,
           "maxTokens": 32768
         },
         {
           "id": "ILAAS/.mistral-small-4-119b",
-          "name": "ILAAS/.mistral-small-4-119b (32k)",
-          "contextWindow": 32768,
-          "maxTokens": 32768
-        },
-        {
-          "id": "ILAAS/.qwen-3.6-35b-instruct",
-          "name": "ILAAS/.qwen-3.6-35b-instruct (32k)",
+          "name": "32.8K in / 32.8K out · vision?",
           "contextWindow": 32768,
           "maxTokens": 32768
         },
         {
           "id": "qwen-3.8-27b",
-          "name": "ARES/qwen-3.8-27b  (qwen-3.8-27b) (256k)",
+          "name": "ARES/qwen-3.8-27b · 262.1K in / 262.1K out · vision?",
           "contextWindow": 262144,
-          "maxTokens": 32768
-        },
-        {
-          "id": "ARES/Leanstral-1.5-119B-A6B",
-          "name": "ARES/Leanstral-1.5-119B-A6B (102.2k)",
-          "contextWindow": 104688,
-          "maxTokens": 32768
+          "maxTokens": 262144
         },
         {
           "id": "gemma-4-31b",
-          "name": "ARES/gemma-4-31b  (gemma-4-31b) (155.8k)",
-          "contextWindow": 159488,
-          "maxTokens": 32768
+          "name": "ARES/gemma-4-31b · 128K in / 128K out · vision?",
+          "contextWindow": 128000,
+          "maxTokens": 128000
         },
         {
           "id": "gpt-oss-120b",
-          "name": "ARES/gpt-oss-120b  (gpt-oss-120b) (125k)",
+          "name": "ARES/gpt-oss-120b · 128K in / 128K out · vision?",
           "contextWindow": 128000,
-          "maxTokens": 32768
-        },
-        {
-          "id": "ARES/alan-transcript",
-          "name": "ARES/alan-transcript (0.4k)",
-          "contextWindow": 448,
-          "maxTokens": 32768
-        },
-        {
-          "id": "ares-bge-m3",
-          "name": "ares-bge-m3 (8k)",
-          "contextWindow": 8192,
-          "maxTokens": 32768
+          "maxTokens": 128000
         },
         {
           "id": "mistral-small-4-119b",
-          "name": "ARES/mistral-small-4-119b  (mistral-small-4-119b) (125k)",
-          "contextWindow": 128000,
-          "maxTokens": 32768
+          "name": "ARES/mistral-small-4-119b · 65.5K in / 65.5K out · vision?",
+          "contextWindow": 65536,
+          "maxTokens": 65536
+        },
+        {
+          "id": "mellum2-12b-thinking",
+          "name": "ARES/mellum2-12b-thinking · 131.1K in / 131.1K out · vision?",
+          "contextWindow": 131072,
+          "maxTokens": 131072
         },
         {
           "id": "mimo-v26-flash-mopd",
-          "name": "mimo-v26-flash-mopd (256k)",
+          "name": "ARES/mimo-v26-flash-mopd · 262.1K in / 262.1K out · vision?",
           "contextWindow": 262144,
-          "maxTokens": 32768
+          "maxTokens": 262144
+        },
+        {
+          "id": "ARES/alan-transcript",
+          "name": "448 in / 448 out · vision?",
+          "contextWindow": 448,
+          "maxTokens": 448
+        },
+        {
+          "id": "DeepSeek-V4.1-Flash",
+          "name": "1.0M in / 1.0M out · vision?",
+          "contextWindow": 1048576,
+          "maxTokens": 1048576
+        },
+        {
+          "id": "ares-bge-m3",
+          "name": "8.2K in / 8.2K out · vision?",
+          "contextWindow": 8192,
+          "maxTokens": 8192
         }
       ]
     },
@@ -108,12 +108,61 @@
       "models": [
         {
           "id": "qwen-3.8-27b",
-          "name": "ARES/qwen-3.8-27b  (qwen-3.8-27b) (256k) (ragcap: max 64 out tokens)",
+          "name": "ARES/qwen-3.8-27b · 262.1K in / 64 out · ragcap",
           "contextWindow": 262144,
           "maxTokens": 64,
           "samplingParams": {
             "max_tokens": 64
           }
+        }
+      ]
+    },
+    "albert": {
+      "baseUrl": "https://albert.api.etalab.gouv.fr/v1",
+      "api": "openai-completions",
+      "apiKey": "sk-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoyMjc5NiwidG9rZW5faWQiOjk2NDQzLCJleHBpcmVzIjoxODI2NjMxNTkxfQ.rGp3U7XSrbY0ahuv_O6JHqn9R0km8gXD_Ocvak7cN7M",
+      "models": [
+        {
+          "id": "deepseek-v4-flash-0731",
+          "name": "deepseek-ai/DeepSeek-V4-Flash-0731 · 131.1K in / 32.8K out",
+          "contextWindow": 131072,
+          "maxTokens": 32768
+        },
+        {
+          "id": "gemma-4-31b-it",
+          "name": "google/gemma-4-31B-it · 131.1K in / 32.8K out",
+          "contextWindow": 131072,
+          "maxTokens": 32768
+        },
+        {
+          "id": "gpt-oss-120b",
+          "name": "openweight-large · 131.1K in / 32.8K out",
+          "contextWindow": 131072,
+          "maxTokens": 32768
+        },
+        {
+          "id": "lightonocr-2-1b",
+          "name": "lightonai/LightOnOCR-2-1B · 16.4K in / 4.1K out",
+          "contextWindow": 16384,
+          "maxTokens": 4096
+        },
+        {
+          "id": "ministral-3-8b-instruct-2512",
+          "name": "mistralai/Ministral-3-8B-Instruct-2512 · 262.1K in / 32.8K out",
+          "contextWindow": 262144,
+          "maxTokens": 32768
+        },
+        {
+          "id": "mistral-small-3-2-24b-instruct-2506",
+          "name": "mistralai/Mistral-Small-3.2-24B-Instruct-2506 · 128K in / 32K out",
+          "contextWindow": 128000,
+          "maxTokens": 32000
+        },
+        {
+          "id": "qwen3-coder-30b-a3b-instruct",
+          "name": "openweight-code · 262.1K in / 32.8K out",
+          "contextWindow": 262144,
+          "maxTokens": 32768
         }
       ]
     }

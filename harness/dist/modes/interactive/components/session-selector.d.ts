@@ -18,7 +18,7 @@ declare class SessionList implements Component, Focusable {
     private keybindings;
     private showPath;
     private confirmingDeletePath;
-    private currentSessionCanonicalPath?;
+    private currentSessionPathKey?;
     onSelect?: (sessionPath: string) => void;
     onCancel?: () => void;
     onExit: () => void;
@@ -52,6 +52,7 @@ type SessionsLoader = (onProgress?: SessionListProgress, signal?: AbortSignal) =
  * Component that renders a session selector
  */
 export declare class SessionSelectorComponent extends Container implements Focusable {
+    get capturesViewportInput(): boolean;
     handleInput(data: string): void;
     private canRename;
     private sessionList;

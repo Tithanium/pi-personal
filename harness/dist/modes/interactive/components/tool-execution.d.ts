@@ -33,6 +33,8 @@ export declare class ToolExecutionComponent extends Container {
     private cwd;
     private executionStarted;
     private argsComplete;
+    /** `updateArgs()` ran since the last display update; the next render applies it. */
+    private argsPending;
     private result?;
     private hideComponent;
     constructor(toolName: string, toolCallId: string, args: any, options: ToolExecutionOptions | undefined, toolDefinition: ToolRenderers | ToolDefinition<any, any, any> | undefined, ui: TUI, cwd: string);
@@ -44,6 +46,10 @@ export declare class ToolExecutionComponent extends Container {
     private createCallFallback;
     private createResultFallback;
     private createResultRegion;
+    /**
+     * Show new partial arguments. Applied at the next render, so a call streaming many argument deltas between two
+     * frames runs its renderer once per frame, not once per delta (#9265).
+     */
     updateArgs(args: any): void;
     markExecutionStarted(): void;
     setArgsComplete(): void;

@@ -1,17 +1,18 @@
 {
   "defaultProvider": "alan",
-  "defaultModel": "mimo-v26-flash-mopd",
+  "defaultModel": "DeepSeek-V4.1-Flash",
   "defaultThinkingLevel": "high",
   "modelThinkingLevels": {
     "alan/qwen-3.8-27b": "xhigh"
   },
-  "lastChangelogVersion": "1.3.0",
+  "lastChangelogVersion": "1.5.0",
   "theme": "dark",
   "packages": [
     "npm:pi-okf",
     "npm:pi-tps-live@1.0.1",
     "npm:pi-observational-memory",
-    "npm:@nehlis/pi-effort"
+    "npm:@nehlis/pi-effort",
+    "npm:@tmustier/pi-skill-creator"
   ],
   "fullscreenWheelScrollLines": 1,
   "defaultTools": [
@@ -24,5 +25,6 @@
   "enableSkillCommands": true,
   "extensions": [
     "extensions/pi-local-rag/index.ts"
-  ]
+  ],
+  "hideThinkingBlock": true
 }

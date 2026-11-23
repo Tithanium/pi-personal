@@ -12,6 +12,8 @@ export declare class LoginDialogComponent extends Container implements Focusable
     private abortController;
     private inputResolver?;
     private inputRejecter?;
+    private deviceCodeAction?;
+    private deviceCodeHint?;
     private onComplete;
     private _focused;
     get focused(): boolean;
@@ -19,6 +21,7 @@ export declare class LoginDialogComponent extends Container implements Focusable
     constructor(tui: TUI, providerId: string, onComplete: (success: boolean, message?: string) => void, providerNameOverride?: string, titleOverride?: string);
     get signal(): AbortSignal;
     private replaceInputWithSubmittedText;
+    private clearDeviceCodeAction;
     private cancel;
     /**
      * Called by onAuth callback - show URL and optional instructions
@@ -28,6 +31,8 @@ export declare class LoginDialogComponent extends Container implements Focusable
      * Called by onDeviceCode callback - show URL and user code.
      */
     showDeviceCode(info: OAuthDeviceCodeInfo): void;
+    private setDeviceCodeStatus;
+    private activateDeviceCode;
     /**
      * Show input for manual code/URL entry (for callback server providers)
      */

@@ -98,6 +98,8 @@ export declare class SettingsManager {
     drainErrors(): SettingsError[];
     getLastChangelogVersion(): string | undefined;
     setLastChangelogVersion(version: string): void;
+    getExtensionChangelogVersion(key: string): string | undefined;
+    setExtensionChangelogVersion(key: string, version: string): void;
     getSessionDir(): string | undefined;
     getDefaultProvider(): string | undefined;
     getDefaultModel(): string | undefined;

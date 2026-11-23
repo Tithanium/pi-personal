@@ -3,7 +3,7 @@ import type { ResourceDiagnostic } from "./diagnostics.ts";
 export type { ResourceCollision, ResourceDiagnostic } from "./diagnostics.ts";
 import { type EventBus } from "./event-bus.ts";
 import type { ExtensionFactory, InlineExtension, LoadExtensionsResult } from "./extensions/types.ts";
-import { type PathMetadata } from "./package-manager.ts";
+import { type PackageInstallFailure, type PathMetadata } from "./package-manager.ts";
 import type { PromptTemplate } from "./prompt-templates.ts";
 import { SettingsManager } from "./settings-manager.ts";
 import type { Skill } from "./skills.ts";
@@ -26,6 +26,8 @@ export interface ResourceLoaderReloadOptions {
         extensionsResult: LoadExtensionsResult;
     }) => Promise<boolean>;
 }
+/** One-line startup warning for a package that could not be installed. */
+export declare function formatPackageInstallWarning(failure: PackageInstallFailure): string;
 type BuiltinExtension = Exclude<InlineExtension, ExtensionFactory>;
 /** Built-in extensions supply the code of `builtin:<name>` extension paths (see `InlineExtension`). */
 export declare function isBuiltinExtension(input: InlineExtension): input is BuiltinExtension;
@@ -202,6 +204,7 @@ export declare class DefaultResourceLoader implements ResourceLoader {
     reload(options?: ResourceLoaderReloadOptions): Promise<void>;
     private loadCurrentExtensionSet;
     private resolveExtensionLoadPath;
+    private getExtensionPathKey;
     /** Load extension paths: files from disk and `builtin:<name>` paths from the built-in extensions. */
     private loadExtensionPaths;
     private loadFinalExtensionSet;

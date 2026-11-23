@@ -17,6 +17,23 @@ export interface PathInputOptions {
  * entries.
  */
 export declare function canonicalizePath(path: string): string;
+/**
+ * Key for comparing filesystem paths: the resolved absolute path, case-folded
+ * on Windows because Windows paths are case-insensitive (`c:\Users` and
+ * `C:\Users` are the same directory). NTFS can enable per-directory case
+ * sensitivity, but it is rarely used outside WSL interop, so it is ignored
+ * here (https://learn.microsoft.com/en-us/windows/wsl/case-sensitivity).
+ * Does not touch the filesystem; call `canonicalizePath` first when symlinks
+ * must compare equal. Use only for comparison, never for display or
+ * filesystem access.
+ */
+export declare function getPathComparisonKey(path: string): string;
+/** True when both paths name the same location (see `getPathComparisonKey`). */
+export declare function pathsEqual(left: string, right: string): boolean;
+/** True when `child` is `parent` or inside it (see `getPathComparisonKey`). */
+export declare function isPathWithin(parent: string, child: string): boolean;
+/** Replace a leading home directory with `~` for display. Relative paths are returned unchanged. */
+export declare function shortenHomePath(path: string, homeDir?: string): string;
 export declare function getFileRevision(path: string): string | undefined;
 /**
  * Returns true if the value is NOT a package source (npm:, git:, etc.),

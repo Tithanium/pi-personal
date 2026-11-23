@@ -18,6 +18,10 @@ export interface MatchResult {
 }
 export declare function hasSessionName(session: SessionInfo): boolean;
 export declare function parseSearchQuery(query: string): ParsedSearchQuery;
+/**
+ * Each field is matched separately, so a token never matches across field boundaries.
+ * Different tokens may match different fields.
+ */
 export declare function matchSession(session: SessionInfo, parsed: ParsedSearchQuery): MatchResult;
 export declare function filterAndSortSessions(sessions: SessionInfo[], query: string, sortMode: SortMode, nameFilter?: NameFilter): SessionInfo[];
 //# sourceMappingURL=session-selector-search.d.ts.map

@@ -47,6 +47,7 @@ export declare class McpManagerView implements McpUi, Component, Focusable {
     constructor(tui: TUI, theme: Theme, keybindings: KeybindingsManager);
     get focused(): boolean;
     set focused(value: boolean);
+    get capturesViewportInput(): boolean;
     private setContent;
     menu(build: () => McpMenu, subscribe?: (listener: () => void) => () => void): Promise<string | undefined>;
     status(title: string, message: string, onCancel?: () => void): void;

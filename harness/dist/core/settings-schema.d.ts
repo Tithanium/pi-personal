@@ -75,10 +75,11 @@ declare const PackageSourceSchema: Type.TUnion<[Type.TString, Type.TObject<{
 export declare const SettingsSchema: Type.TObject<{
     $schema: Type.TOptional<Type.TString>;
     lastChangelogVersion: Type.TOptional<Type.TString>;
+    extensionChangelogVersions: Type.TOptional<Type.TRecord<"^.*$", Type.TString>>;
     defaultProvider: Type.TOptional<Type.TString>;
     defaultModel: Type.TOptional<Type.TString>;
-    defaultThinkingLevel: Type.TOptional<Type.TEnum<["off", "minimal", "low", "medium", "high", "xhigh", "max"]>>;
-    modelThinkingLevels: Type.TOptional<Type.TRecord<"^.*$", Type.TEnum<["off", "minimal", "low", "medium", "high", "xhigh", "max"]>>>;
+    defaultThinkingLevel: Type.TOptional<Type.TUnsafe<"high" | "low" | "max" | "medium" | "minimal" | "off" | "xhigh">>;
+    modelThinkingLevels: Type.TOptional<Type.TRecord<"^.*$", Type.TUnsafe<"high" | "low" | "max" | "medium" | "minimal" | "off" | "xhigh">>>;
     transport: Type.TOptional<Type.TUnion<[Type.TLiteral<"auto">, Type.TLiteral<"sse">, Type.TLiteral<"websocket">, Type.TLiteral<"websocket-cached">]>>;
     sessionShareDestination: Type.TOptional<Type.TUnion<[Type.TLiteral<"auto">, Type.TLiteral<"gist">, Type.TLiteral<"radius">]>>;
     steeringMode: Type.TOptional<Type.TUnion<[Type.TLiteral<"all">, Type.TLiteral<"one-at-a-time">]>>;
@@ -117,6 +118,7 @@ export declare const SettingsSchema: Type.TObject<{
     defaultProjectTrust: Type.TOptional<Type.TUnion<[Type.TLiteral<"ask">, Type.TLiteral<"always">, Type.TLiteral<"never">]>>;
     shellCommandPrefix: Type.TOptional<Type.TString>;
     npmCommand: Type.TOptional<Type.TArray<Type.TString>>;
+    selfUpdateCommand: Type.TOptional<Type.TArray<Type.TString>>;
     collapseChangelog: Type.TOptional<Type.TBoolean>;
     enableInstallTelemetry: Type.TOptional<Type.TBoolean>;
     enableAnalytics: Type.TOptional<Type.TBoolean>;

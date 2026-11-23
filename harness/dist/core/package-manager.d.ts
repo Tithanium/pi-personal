@@ -4,6 +4,7 @@ export interface PathMetadata {
     scope: SourceScope;
     origin: "package" | "top-level";
     baseDir?: string;
+    changelogPath?: string;
     packageRoot?: string;
 }
 export interface ResolvedResource {
@@ -16,6 +17,14 @@ export interface ResolvedPaths {
     skills: ResolvedResource[];
     prompts: ResolvedResource[];
     themes: ResolvedResource[];
+    /** Configured packages that were skipped because installing them failed. */
+    installFailures?: PackageInstallFailure[];
+}
+/** A configured package that could not be installed while resolving resources. */
+export interface PackageInstallFailure {
+    source: string;
+    scope: SourceScope;
+    message: string;
 }
 export type MissingSourceAction = "install" | "skip" | "error";
 export interface ProgressEvent {
@@ -116,6 +125,11 @@ export declare class DefaultPackageManager implements PackageManager {
     private updateConfiguredSources;
     private shouldUpdateNpmSource;
     private updateNpmBatch;
+    /**
+     * npm can resolve stale registry metadata shortly after a publish and install the old
+     * version without an error. Warn when an announced update did not change the installed version.
+     */
+    private reportUnchangedNpmUpdates;
     private installNpmBatch;
     checkForAvailableUpdates(): Promise<PackageUpdate[]>;
     private resolvePackageSources;

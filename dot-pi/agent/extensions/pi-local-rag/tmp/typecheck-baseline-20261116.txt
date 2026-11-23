@@ -1,0 +1,10 @@
+chunking.ts(380,16): error TS18046: 'data' is of type 'unknown'.
+chunking.ts(381,31): error TS18046: 'data' is of type 'unknown'.
+index.ts(54,39): error TS2307: Cannot find module '@earendil-works/pi-tui' or its corresponding type declarations.
+index.ts(55,22): error TS2307: Cannot find module 'typebox' or its corresponding type declarations.
+index.ts(825,26): error TS2345: Argument of type 'string | undefined' is not assignable to parameter of type 'string'.
+  Type 'undefined' is not assignable to type 'string'.
+subagentFrame.ts(28,33): error TS2307: Cannot find module '@earendil-works/pi-tui' or its corresponding type declarations.
+subagentRender.ts(27,51): error TS2307: Cannot find module '@earendil-works/pi-tui' or its corresponding type declarations.
+subprocessGrep.ts(31,44): error TS2307: Cannot find module '@earendil-works/pi-ai' or its corresponding type declarations.
+subprocessSmoke.ts(60,49): error TS2307: Cannot find module '@earendil-works/pi-tui' or its corresponding type declarations.

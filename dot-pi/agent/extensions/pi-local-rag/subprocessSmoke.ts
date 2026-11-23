@@ -53,11 +53,22 @@
  *      lone Escape commits immediately); any non-ESC follow-up input — the
  *      split tail or continued typing — withdraws it. A genuine, standalone
  *      Escape still cancels exactly as before (D8 + R5).
+ *      ENCODING (2026-11-16): the byte is NOT guaranteed to be `\u001b`. pi
+ *      1.5.0 negotiates the keyboard protocol at startup
+ *      (`\x1b[>Nu\x1b[?u` + DA query → kitty protocol when the terminal
+ *      answers flags != 0, xterm modifyOtherKeys `\x1b[>4;2m` otherwise), so
+ *      Escape can arrive as `\x1b[27u`, `\x1b[27;1u` (press) or
+ *      `\x1b[27;1:3u` (release) / modifyOtherKeys `\x1b[27;1;27~`. The old
+ *      literal `data === "\u001b"` test missed every extended encoding — the
+ *      key then fell through to pi's editor (`app.interrupt` → session abort)
+ *      and the WHOLE conversation died instead of just this child. The match
+ *      now goes through pi-tui's own `matchesKey(data, "escape")` (probe:
+ *      tmp/probe-escape-encodings.mjs, 10/10 encodings classified).
  *
  * NEVER throws to the hook: every failure degrades to { ok: false } + note.
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Container, getKeybindings, Text } from "@earendil-works/pi-tui";
+import { Container, getKeybindings, isKeyRelease, matchesKey, Text } from "@earendil-works/pi-tui";
 import type { SubagentFrameData } from "./subagentFrame.ts";
 import { ragEcho } from "./ragTerminal.ts";
 import {
@@ -389,6 +400,35 @@ export async function runVisibleSubagent(opts: VisibleSubagentOpts): Promise<Smo
   // 17:30:44.935) withdraws the pending cancel instead of killing the run.
   const ESC_CONFIRM_MS = 150; // > pi-tui escape timeout (10 ms local / 100 ms SSH)
   let escapeTimer: NodeJS.Timeout | null = null;
+  // ESC ENCODING-PROOF TEST (2026-11-16): pi-tui's own matcher recognises
+  // `\x1b` AND the extended encodings — kitty keyboard protocol
+  // (`\x1b[27u`, keys.js escape case → matchesKittySequence) and
+  // modifyOtherKeys (`\x1b[27;<mod>u`). A literal `data === "\u001b"` test
+  // silently MISSES both, so on a terminal/report path that negotiates the
+  // extended encodings the Escape never arms here and falls through to pi's
+  // editor (onEscape → restoreQueuedMessagesToEditor({abort:true}) → the
+  // WHOLE conversation aborts instead of only this child). Never assume the
+  // byte: ask the same matcher the harness uses, keep the byte test as the
+  // headless-stub fallback.
+  const isEscapeKey = (data: string): boolean => {
+    try {
+      return matchesKey(data, "escape");
+    } catch {
+      return data === "\u001b"; // stub without a key matcher
+    }
+  };
+  // The kitty protocol reports a key RELEASE after every press
+  // (`\x1b[27;1:3u`); a release of the Escape key is the press confirmed.
+  const isEscapeRelease = (data: string): boolean => {
+    try {
+      return isKeyRelease(data);
+    } catch {
+      return false;
+    }
+  };
+  // DIAGNOSTIC ring (file only): the first distinct ESC-bearing chunks of the
+  // run, so a "the key does nothing" report is answerable from the log alone.
+  const escChunks = new Set<string>();
   const commitEscape = (): void => {
     if (escapeTimer) {
       clearTimeout(escapeTimer);
@@ -417,6 +457,19 @@ export async function runVisibleSubagent(opts: VisibleSubagentOpts): Promise<Smo
   try {
     releaseEscape =
       ctx.ui.onTerminalInput((data) => {
+        // DIAGNOSTIC (file only, ≤8 distinct chunks/run): exactly what the
+        // terminal sent — tells a missed encoding from a missed keypress.
+        if (
+          typeof data === "string" &&
+          data.includes("\u001b") &&
+          escChunks.size < 8 &&
+          !escChunks.has(data)
+        ) {
+          escChunks.add(data);
+          trace(
+            `input esc-ish ${JSON.stringify(data.slice(0, 24))} len=${data.length} escapeKey=${isEscapeKey(data)}`,
+          );
+        }
         // CTRL+ARROW scroll of the live panel (header note: SCROLL). The
         // input-listener pass-through (tui.js:688-707) runs BEFORE the
         // alt-screen viewport: the harness's own page keys
@@ -449,10 +502,12 @@ export async function runVisibleSubagent(opts: VisibleSubagentOpts): Promise<Smo
             }
           }
         }
-        if (data === "\u001b") {
+        if (isEscapeKey(data)) {
           if (!escaped) {
-            if (escapeTimer) {
-              commitEscape(); // second lone Escape (double-tap) = definite cancel
+            if (escapeTimer || isEscapeRelease(data)) {
+              // second lone Escape (double-tap) OR the RELEASE event of the
+              // same press (kitty protocol) = definite cancel
+              commitEscape();
               return { consume: true };
             }
             escapeTimer = setTimeout(commitEscape, ESC_CONFIRM_MS);
@@ -478,8 +533,15 @@ export async function runVisibleSubagent(opts: VisibleSubagentOpts): Promise<Smo
         }
         return undefined;
       }) || (() => {});
-  } catch {
-    /* no raw-input access in this mode */
+    trace("input listener REGISTERED (escape cancels this child only)");
+  } catch (err) {
+    // NEVER silent: with no raw-input listener an Escape reaches pi's editor
+    // and aborts the WHOLE conversation instead of only this child — the
+    // failure mode this extension exists to prevent. Mode-gated note (TUI
+    // toast / print stderr) + one log line carrying the reason.
+    const msg = `input listener NOT registered — ${err instanceof Error ? err.message : String(err)} (escape will abort the whole run, not just the child)`;
+    trace(msg);
+    ragEcho(ctx, `[pi-local-rag] ${msg}`, "error");
   }
 
   // External abort source (headless tests) → same child kill as Escape.
