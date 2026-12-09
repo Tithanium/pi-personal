@@ -3,7 +3,7 @@
 ## `freecadcmd` — the headless interpreter
 
 ```powershell
-$fc = "C:\Users\connessn\AppData\Local\Programs\FreeCAD 1.1\bin"
+$fc = "$env:LOCALAPPDATA\Programs\FreeCAD 1.1\bin"
 & "$fc\freecadcmd.exe" script.py arg1 arg2      # exit code = the script's sys.exit()
 & "$fc\freecadcmd.exe" --version                # FreeCAD 1.1.4 Revision 20260928
 ```

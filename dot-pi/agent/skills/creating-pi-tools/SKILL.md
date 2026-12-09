@@ -163,6 +163,41 @@ Get-Content $HOME\.pi\agent\settings.json
 Get-ChildItem $HOME\.pi\agent\npm   # did the install tree actually land?
 ```
 
+## Model failover / auto-router patterns (VALIDATED 2026-12-09, pi 1.5.0)
+
+Two supported ways to make a request land on another model. Pick by requirement:
+
+| Requirement | Mechanism |
+|---|---|
+| Route per request, footer shows `selected → physical` natively | `pi.registerVirtualModel({ provider, id, route(request, ctx) })`, `request.reason` = `user`/`continuation`/`retry`/`direct`, `request.failed.message.errorMessage` on retry. Docs: `docs/virtual-models.md`. |
+| Switch the real session model on failure, then fall back | `pi.on("turn_end")` + `pi.setModel(model)` + return `{ continue: true }` (see below) |
+
+Validated failover recipe (`~/.pi/agent/extensions/model-failover/`):
+
+- `pi.on("turn_end", …)` receives `outcome` = `completed|aborted|error` (already derived from the
+  assistant `stopReason`) plus `message.provider`/`message.model`/`message.errorMessage` and
+  `messageEntryId`. This fires BEFORE pi's own auto-retry backoff, so returning
+  `{ entries: [...event.entries, { type: "context_edit", targetId: event.messageEntryId,
+  replacement: null }], continue: true }` drops the failed message and re-issues the turn at
+  once on the model you just set (proved end-to-end: dead primary → answer from the backup).
+  `context_edit` + `replacement: null` = "omit the target from model context" (`docs/session-format.md`).
+- `agent_before_settle` is the alternative boundary (same `{ entries, continue }` result, fires
+  after auto-retry/compaction), `agent_settled` is notification-only.
+- `pi.setModel(model)` is session-only (no `settings.json` write) and returns `false`/throws when
+  the provider has no auth. It fires `model_select` (source `"set"`) — guard your own call with a
+  flag if a handler of yours reacts to manual model changes.
+- Error classifier: pi's own lists live in `pi-ai/dist/utils/retry.js`
+  (`RETRYABLE_PROVIDER_ERROR_PATTERN`, `NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN`). A gateway
+  fetch failure reaches the message as the bare text `"Connection error."` — match
+  `connection`, not `ECONNREFUSED`, or the class lands on `unknown`.
+- Out-of-harness probe (no agent turn): `ctx.modelRegistry.getApiKeyAndHeaders(model)` →
+  `{ ok, apiKey, headers, baseUrl }`, then POST `${baseUrl}/chat/completions` with
+  `max_tokens: 1`. Works for `api: "openai-completions"` (alan, albert). 200 in ~200 ms.
+- Footer: `ctx.ui.setStatus(key, text)` renders on the extension-status line of the DEFAULT
+  footer. The model shown at the right of the stats line is `(state.model.provider) state.model.id`
+  (`dist/modes/interactive/components/footer.js`) and follows `setModel`; to change THAT text you
+  must replace the whole footer via `ctx.ui.setFooter(factory)`.
+
 ## Machine note (Windows, connessn, updated 2026-07)
 
 - `bash` tool fails systematically (WSL dead). **Never call it.**

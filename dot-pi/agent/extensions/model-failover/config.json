@@ -1,0 +1,31 @@
+{
+  "enabled": true,
+  "primaryProviders": ["alan"],
+  "fallbacks": [
+    { "provider": "albert", "model": "deepseek-v4-flash-0731" }
+  ],
+  "labels": {
+    "alan/DeepSeek-V4.1-Flash": "DeepSeek-V4.1-Flash",
+    "albert/deepseek-v4-flash-0731": "DeepSeek-V4-Flash"
+  },
+  "probe": {
+    "intervalMs": 600000,
+    "firstDelayMs": 60000,
+    "timeoutMs": 20000,
+    "maxTokens": 1,
+    "prompt": "ping"
+  },
+  "actions": {
+    "limit": "failover",
+    "rate_limit": "failover",
+    "inactive": "failover",
+    "auth": "failover",
+    "server": "failover",
+    "network": "failover",
+    "no_response": "failover",
+    "overflow": "notify",
+    "unknown": "notify"
+  },
+  "autoContinue": true,
+  "maxFailoversPerSession": 5
+}

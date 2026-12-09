@@ -76,7 +76,37 @@ Base URL: `ALAN_BASE_URL` env var, else the built-in default
     (Before the `max_input_tokens` alias, every model wrongly fell back to 32768.)
   - `maxTokens` — first positive int among `max_output_tokens` (**real Alan field**, top-level AND
     mirrored in `openai.*`), then `max_tokens, max_completion_tokens, maxTokens, max_new_tokens`
-    (+ same sub-objects), else **32768**.
+    (+ same sub-objects), else **32768**. The raw value is kept as `maxTokensAdvertised` (report
+    only) and then **capped** — see §1.3.1. The capped value is what goes into `models.json`.
+
+#### 1.3.1 OUTPUT CAP — why `maxTokens` is NOT the advertised `max_output_tokens`
+
+`safeMaxTokens(advertisedOut, contextWindow) = max(1, min(min(advertisedOut, 32768), max(1024, contextWindow - 16384)))`
+(`OUTPUT_CAP = 32768`, `OUTPUT_CTX_RESERVE = 16384`, `MIN_OUTPUT_TOKENS = 1024` in `index.ts`).
+
+**The trap (verified 2026-12-08, DeepSeek-V4.1-Flash).** The gateway advertises
+`max_output_tokens == max_input_tokens` for most entries (1048576 / 1048576) — a litellm routing
+artifact, not a real output limit. pi sends `maxTokens` as the request output budget, clamped by
+`clampMaxTokensToContext` (dist/bundle/chunks/chunk-7O7QKK6A.js) to
+`contextWindow - estimatedPromptTokens - 4096` (CONTEXT_SAFETY_TOKENS). With
+`maxTokens == contextWindow` that means "ask for the whole window as output", and pi's prompt
+estimate (1 token / 3.5 chars) undershoots the real tokenizer by >4096, so the server computes
+`input + output = limit + 1` and returns:
+```
+400 litellm.ContextWindowExceededError ... requested 1012248 output tokens and your prompt
+contains at least 36329 input tokens, for a total of at least 1048577 tokens (limit 1048576)
+```
+Direct proof against the live gateway (same tiny prompt, `POST {baseUrl}/chat/completions`):
+`max_completion_tokens=1048576` → **HTTP 400**; `max_completion_tokens=32768` → **HTTP 200**.
+The cap costs nothing (a coding turn never needs >32K output) and leaves hundreds of K of prompt
+headroom on every Alan model. Do NOT "restore" an advertised `max_output_tokens` into
+`models.json`.
+
+Residual (only near the very top of a huge window): `settings.json` carries a model-scoped
+compaction guard for the 1M model —
+`"compaction": {"modelOverrides": {"alan/DeepSeek-V4.1-Flash": {"reserveTokens": 163840}}}` —
+because the same estimator undershoot (>10%) would otherwise let the prompt reach the ceiling
+before auto-compaction fires.
   - `vision` — bool from `info.meta.capabilities.vision`. **Advertised for EVERY entry today**
     (even `ares-bge-m3`, an embedding model) → treat as indicative, verify by use.
   - `capabilities` — sorted list of enabled flags from any `capabilities` record
@@ -108,9 +138,10 @@ Into `~/.pi/agent/models.json` (merge — other providers preserved byte-for-byt
 ```json
 "providers": { "alan": {
   "baseUrl": "<baseUrl>", "api": "openai-completions", "apiKey": "<key>",
-  "models": [ { "id": "...", "name": "<display>", "contextWindow": N, "maxTokens": N } ]
+  "models": [ { "id": "...", "name": "<display>", "contextWindow": N, "maxTokens": <capped> } ]
 }}
 ```
+- `maxTokens` is the **capped** value from §1.3.1 (never the advertised `max_output_tokens`).
 - `name` is `displayModelName(id, name, modelSpecs(m))` = `"<distinct gateway name> · <IN> in / <OUT> out[ · vision?]"`.
   The gateway/alias part is kept **only when it has words the id does not** — a local replica of pi's
   `getDistinctModelName()` (`dist/modes/interactive/model-search.js`), so nothing pi would hide is
@@ -169,11 +200,18 @@ the `max_input_tokens` fix); the next `/ALAN_connector` run rewrites the REAL li
 (qwen-3.8-27b 262144/262144, gemma-4-31b 128000, gpt-oss-120b 128000, mistral-small-4-119b
 65536, DeepSeek-V4.1-Flash 1048576, ARES/alan-transcript 448, ares-bge-m3 8192).
 
+**Live state 2026-12-08** (after the §1.3.1 output cap): `alan` models carry
+`contextWindow` = advertised input limit and `maxTokens` = 32768 for every entry with a window
+≥ 65536 (albator 16384, ares-bge-m3 1024, ARES/alan-transcript 448). `pi --list-models` prints
+the `max-out` column from it (e.g. `DeepSeek-V4.1-Flash  1.0M  32.8K`).
+
 ### 1.8 Model report file (non-secret)
 
 On every run, right after the probe (BEFORE the picker), the connector rewrites
 `~/.pi/agent/extensions/ALAN_connector/alan_models_report.txt` with the full probed list and,
-per model: `id`, `name`, `contextWindow` (+ `(Nk)`), `maxTokens` (+ `(Nk)`), `vision`,
+per model: `id`, `name`, `contextWindow` (+ `(Nk)`), `maxTokens` (+ `(Nk)`, the **written** capped
+value), `advertised out` (the raw gateway `max_output_tokens`, with `[advertised N]` appended when
+it differs), `vision`,
 `capabilities`, `derived from` (base_model_id), `active`, `created`, `owned_by`/`provider` —
 plus a field legend and a list of what the gateway does NOT expose (pricing, rate limits, GPU,
 latency, benchmarks). The `(Nk)` values use pi's `formatTokenCount` (base 1000), so they match

@@ -1,6 +1,13 @@
 {
-  "defaultProvider": "alan",
-  "defaultModel": "DeepSeek-V4.1-Flash",
+  "defaultProvider": "albert",
+  "defaultModel": "deepseek-v4-flash-0731",
+  "compaction": {
+    "modelOverrides": {
+      "alan/DeepSeek-V4.1-Flash": {
+        "reserveTokens": 163840
+      }
+    }
+  },
   "defaultThinkingLevel": "high",
   "modelThinkingLevels": {
     "alan/qwen-3.8-27b": "xhigh"
@@ -12,7 +19,8 @@
     "npm:pi-tps-live@1.0.1",
     "npm:pi-observational-memory",
     "npm:@nehlis/pi-effort",
-    "npm:@tmustier/pi-skill-creator"
+    "npm:@tmustier/pi-skill-creator",
+    "npm:pi-simplified-technical-english@1.0.4"
   ],
   "fullscreenWheelScrollLines": 1,
   "defaultTools": [

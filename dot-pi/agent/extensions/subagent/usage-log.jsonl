@@ -233,3 +233,5 @@
 {"ts":"2026-11-07T23:45:00.891Z","agent":"coder","model":"alan/DeepSeek-V4.1-Flash","durationMs":1771575,"exitCode":0,"usage":{"input":31596842,"output":129693,"cacheRead":0,"cacheWrite":0,"cost":0,"contextTokens":264665,"turns":184}}
 {"ts":"2026-11-08T15:53:39.197Z","agent":"coder","model":"alan/DeepSeek-V4.1-Flash","durationMs":243672,"exitCode":0,"usage":{"input":817968,"output":24537,"cacheRead":0,"cacheWrite":0,"cost":0,"contextTokens":50419,"turns":31}}
 {"ts":"2026-11-19T15:29:58.785Z","agent":"grep-all-rag","model":"alan/mimo-v26-flash-mopd","durationMs":32691,"exitCode":0,"usage":{"input":152426,"output":1266,"cacheRead":0,"cacheWrite":0,"cost":0,"contextTokens":29043,"turns":9}}
+{"ts":"2026-11-23T14:03:09.753Z","agent":"comit_pi","model":"alan/DeepSeek-V4.1-Flash","durationMs":172526,"exitCode":0,"usage":{"input":311251,"output":6043,"cacheRead":0,"cacheWrite":0,"cost":0,"contextTokens":40071,"turns":12}}
+{"ts":"2026-12-08T08:49:11.203Z","agent":"coder","model":"alan/DeepSeek-V4.1-Flash","durationMs":479322,"exitCode":0,"usage":{"input":49815,"output":2751,"cacheRead":0,"cacheWrite":0,"cost":0,"contextTokens":0,"turns":5}}

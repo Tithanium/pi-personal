@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-SRC = r"C:\Users\connessn\.pi\agent\skills\freecad"
+SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NEG = os.path.join(tempfile.gettempdir(), "fc_skill_neg")
 MARKERS = ["getNumChildren", "__FreeCADConsole__", "normcase", "addExternal",
            "assert old in s"]

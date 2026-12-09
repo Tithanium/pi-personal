@@ -1,0 +1,6 @@
+{
+  "email": "",
+  "institution": true,
+  "doi_engines": ["scholar", "crossref", "openalex", "pubmed", "semanticscholar"],
+  "default_dir": ""
+}

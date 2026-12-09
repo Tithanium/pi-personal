@@ -12,6 +12,7 @@
     "pi-llama-cpp": "^0.6.0",
     "pi-observational-memory": "^3.1.4",
     "pi-okf": "^0.4.0",
+    "pi-simplified-technical-english": "^1.0.4",
     "pi-tps-live": "^1.0.1",
     "sqlite-vec": "^0.1.9",
     "turndown": "^7.2.4"

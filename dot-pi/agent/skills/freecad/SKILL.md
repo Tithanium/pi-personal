@@ -26,7 +26,7 @@ Two reflexes that save whole rounds:
 ## 0. Start here — one probe, then act
 
 ```powershell
-$fc = "C:\Users\connessn\AppData\Local\Programs\FreeCAD 1.1\bin"
+$fc = "$env:LOCALAPPDATA\Programs\FreeCAD 1.1\bin"
 $sk = "$HOME\.pi\agent\skills\freecad"
 
 # 1. READ the model (terse summary: tally, containers, chains, datums, orphans)
@@ -83,7 +83,7 @@ Three rules that each cost whole rounds when ignored:
 | **`.FCMacro` file** (Macro → Macros… → Execute) | the user's own workflow, panels, dialogs | must never `save()` behind the user's back | what you hand over to a human |
 
 ```powershell
-$fc="C:\Users\connessn\AppData\Local\Programs\FreeCAD 1.1\bin"
+$fc="$env:LOCALAPPDATA\Programs\FreeCAD 1.1\bin"
 & "$fc\freecadcmd.exe" --version      # FreeCAD 1.1.4 Revision 20260928 (Git shallow)
 & "$fc\freecadcmd.exe" myscript.py    # headless run (see §5 for its argv traps)
 Start-Process "$fc\freecad.exe"       # GUI; bring it up before any GUI script

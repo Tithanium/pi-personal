@@ -18,14 +18,31 @@
  *
  * What it does:
  *   1. Calls GET {baseUrl}/models directly from Node.
- *   2. Writes alan_models_report.txt (model list + properties for an informed choice).
- *   3. Lets the user pick a model in a TUI picker (or defaults to the first model in headless mode).
- *   4. Writes providers.alan into ~/.pi/agent/models.json.
- *   5. Sets defaultProvider/defaultModel in ~/.pi/agent/settings.json.
- *   6. Creates timestamped .bak_yyyyMMdd_HHmmss backups before writing, unless the
+ *   2. Builds the model list FROM SCRATCH on every run: no cache, no append. Duplicate ids are
+ *      dropped (first occurrence wins), ids matching ALAN_EXCLUDE_MODELS are dropped, and the
+ *      result REPLACES providers.alan.models entirely (see the list-update contract below).
+ *   3. Refuses to write when the new list is SHORTER than the stored one, unless ALAN_ALLOW_SHRINK=1
+ *      or the user confirms the shrink in the TUI: a truncated gateway answer can no longer
+ *      silently remove models from models.json.
+ *   4. Lets the user pick a model in a TUI picker that starts on the model currently wired for alan;
+ *      in headless mode that same model is kept (the first one when nothing is wired yet).
+ *   5. Writes providers.alan into ~/.pi/agent/models.json.
+ *   6. Sets defaultProvider/defaultModel in ~/.pi/agent/settings.json.
+ *   7. Creates timestamped .bak_yyyyMMdd_HHmmss backups before writing, unless the
  *      latest existing backup already has identical content (avoids redundant backups).
- *   7. Hot-applies the selected model to the running session when possible.
- *   8. Reuses the stored API key from api_config.json (or existing models.json) on later runs.
+ *   8. Writes alan_models_report.txt AFTER a successful write, so the report is the trace of what
+ *      actually reached models.json — a cancelled run leaves the previous report in place.
+ *   9. Hot-applies the selected model to the running session when possible.
+ *  10. Reuses the stored API key from api_config.json (or existing models.json) on later runs.
+ *
+ * List-update contract (mirrored one-for-one in /ALBERT_connector):
+ *   - one probe = one fresh list; nothing is merged with a previous run;
+ *   - duplicate ids are dropped, and every dropped id is named in the report;
+ *   - providers.alan.models is deleted then reassigned, so a model retired upstream disappears here;
+ *   - every other provider of models.json (notably "albert" and hand-written ones such as
+ *     "alan-ragcap") is preserved untouched;
+ *   - a shrink needs an explicit confirmation, or ALAN_ALLOW_SHRINK=1 in headless mode;
+ *   - a probe that yields no usable model aborts before any write.
  */
 
 import type { ExtensionAPI, KeybindingsManager } from "@earendil-works/pi-coding-agent";
@@ -37,10 +54,42 @@ import { fileURLToPath } from "node:url";
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
 // ─────────────────────────────────────────────────────────────────────────────
+/** Provider id written into models.json. Every other provider is preserved untouched. */
+const PROVIDER_ID = "alan";
+const SERVICE = "ALAN";
+const COMMAND_NAME = "ALAN_connector";
+const WIDGET_KEY = "ALAN_connector";
+/** Comma-separated, case-insensitive id substrings to drop (e.g. "embed,bge,rerank"). Empty by default. */
+const ENV_EXCLUDE_MODELS = "ALAN_EXCLUDE_MODELS";
+/** Set to 1/true/yes to accept a shorter model list without an interactive confirmation. */
+const ENV_ALLOW_SHRINK = "ALAN_ALLOW_SHRINK";
+
 const DEFAULT_BASE_URL = "https://alan.univ-grenoble-alpes.fr/api";
 const DEFAULT_CONTEXT_WINDOW = 32_768;
 const DEFAULT_MAX_TOKENS = 32_768;
 const FETCH_TIMEOUT_MS = 20_000;
+
+/**
+ * Ceiling applied to the `maxTokens` written into models.json.
+ *
+ * WHY the cap exists (verified 2026-12-08, DeepSeek-V4.1-Flash):
+ * the gateway advertises `max_output_tokens` EQUAL to `max_input_tokens` for most entries
+ * (1048576 / 1048576 here), which is a litellm routing-config artifact, not a real output limit.
+ * pi sends `maxTokens` as the request's output budget, clamped to
+ *   contextWindow - estimatedPromptTokens - 4096
+ * (pi's CONTEXT_SAFETY_TOKENS, `clampMaxTokensToContext` in
+ * dist/bundle/chunks/chunk-7O7QKK6A.js). With maxTokens == contextWindow, that clamp asks for
+ * ~the whole window as output, and pi's prompt estimate (1 token per 3.5 chars) undershoots the
+ * real tokenizer by more than 4096 -> the server computes input+output = limit+1 and answers:
+ *   400 litellm.ContextWindowExceededError: requested 1012248 output tokens,
+ *   prompt >= 36329 input tokens, total >= 1048577 > 1048576
+ * A coding turn never needs more than ~32K output, so the cap costs nothing and keeps hundreds
+ * of K of prompt headroom on every Alan model.
+ */
+const OUTPUT_CAP = 32_768;
+/** Prompt headroom kept free below contextWindow when capping maxTokens (output never < 1024). */
+const OUTPUT_CTX_RESERVE = 16_384;
+const MIN_OUTPUT_TOKENS = 1_024;
 
 const EXT_DIR = fileURLToPath(new URL(".", import.meta.url));
 const API_CONFIG_PATH = join(EXT_DIR, "api_config.json");
@@ -71,7 +120,8 @@ interface ProbeModel {
   id: string;
   name?: string;
   contextWindow: number;
-  maxTokens: number;
+  maxTokens: number; // SAFE output budget written to models.json (see OUTPUT_CAP)
+  maxTokensAdvertised: number; // raw gateway max_output_tokens, kept for the report only
   vision?: boolean; // gateway advertises image input (info.meta.capabilities.vision)
   capabilities?: string[]; // enabled Open WebUI capability flags
   baseModelId?: string; // set when the model is a derivative of another model
@@ -104,6 +154,32 @@ interface ModelsJson {
 
 interface SettingsJson {
   [key: string]: unknown;
+}
+
+/**
+ * Everything one probe produced, so the report can state exactly what came in and what went out.
+ */
+interface ProbeResult {
+  models: ProbeModel[]; // de-duplicated, filtered, gateway order: EXACTLY what gets written
+  rawCount: number; // entries the gateway returned, before any drop
+  duplicates: string[]; // ids seen more than once (first occurrence kept)
+  filtered: string[]; // ids dropped by the service filter (see extractModels)
+}
+
+/** Facts about one completed run, consumed by the report builder. */
+interface RunTrace {
+  stamp: string;
+  baseUrl: string;
+  rawCount: number;
+  duplicates: string[];
+  filtered: string[];
+  previousCount: number;
+  selectedId: string;
+  applied: boolean;
+  modelsPath: string;
+  settingsPath: string;
+  backups: string[];
+  reportPath: string | null;
 }
 
 class AlanHttpError extends Error {
@@ -241,6 +317,18 @@ function extractLimit(entry: unknown, names: string[], fallback: number): number
   return fallback;
 }
 
+/**
+ * Output budget to write into models.json for one model.
+ * Rule: never above OUTPUT_CAP, and never above contextWindow - OUTPUT_CTX_RESERVE, so the
+ * request always keeps real prompt headroom instead of demanding the whole window as output.
+ * (Tiny-context entries such as an embedding model keep their own small advertised value.)
+ */
+function safeMaxTokens(advertisedOut: number, contextWindow: number): number {
+  const ceiling = Math.min(advertisedOut, OUTPUT_CAP);
+  const ctxRoom = Math.max(MIN_OUTPUT_TOKENS, contextWindow - OUTPUT_CTX_RESERVE);
+  return Math.max(1, Math.min(ceiling, ctxRoom));
+}
+
 function extractBool(entry: unknown, paths: string[][]): boolean | undefined {
   if (!isRecord(entry)) return undefined;
   for (const path of paths) {
@@ -371,7 +459,27 @@ async function fetchModels(baseUrl: string, apiKey: string | undefined): Promise
   }
 }
 
-function extractModels(response: unknown): ProbeModel[] {
+/** Needles from ALAN_EXCLUDE_MODELS: lower-case, trimmed, empty entries removed. */
+function exclusionNeedles(): string[] {
+  return (env[ENV_EXCLUDE_MODELS] ?? "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function listOr(items: string[]): string {
+  return items.length === 0 ? "(none)" : items.join(", ");
+}
+
+/** Human-readable "previous → written" delta for the widget line and the report. */
+function deltaText(previous: number, next: number): string {
+  if (previous <= 0) return "(first write)";
+  const d = next - previous;
+  if (d === 0) return "(unchanged)";
+  return d > 0 ? `(+${d} vs previous)` : `(${d} vs previous)`;
+}
+
+function extractModels(response: unknown): ProbeResult {
   let list: unknown[] | undefined;
 
   if (Array.isArray(response)) {
@@ -385,15 +493,30 @@ function extractModels(response: unknown): ProbeModel[] {
     throw new Error("Alan /models returned no usable model list.");
   }
 
-  const models: ProbeModel[] = [];
+  const all: ProbeModel[] = [];
+  const seen = new Set<string>();
+  const duplicates: string[] = [];
   for (const entry of list) {
     if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id.trim()) continue;
 
-    models.push({
-      id: entry.id,
+    // One id = one entry in models.json. A gateway that repeats an id must not produce a
+    // duplicated model list (pi would show the same model twice in /model).
+    const id = entry.id.trim();
+    if (seen.has(id)) {
+      duplicates.push(id);
+      continue;
+    }
+    seen.add(id);
+
+    const contextWindow = extractLimit(entry, CTX_NAMES, DEFAULT_CONTEXT_WINDOW);
+    const maxTokensAdvertised = extractLimit(entry, OUT_NAMES, DEFAULT_MAX_TOKENS);
+
+    all.push({
+      id,
       name: typeof entry.name === "string" ? entry.name : undefined,
-      contextWindow: extractLimit(entry, CTX_NAMES, DEFAULT_CONTEXT_WINDOW),
-      maxTokens: extractLimit(entry, OUT_NAMES, DEFAULT_MAX_TOKENS),
+      contextWindow,
+      maxTokens: safeMaxTokens(maxTokensAdvertised, contextWindow),
+      maxTokensAdvertised,
       vision: extractBool(entry, [
         ["vision"],
         ["openai", "vision"],
@@ -411,11 +534,31 @@ function extractModels(response: unknown): ProbeModel[] {
     });
   }
 
-  if (models.length === 0) {
+  if (all.length === 0) {
     throw new Error("Alan /models response contained no model entries with a valid id.");
   }
 
-  return models;
+  // ALAN serves NO type/task/description field (verified live on the gateway: object=model, no type,
+  // identical capabilities for every entry, empty description), so there is no server-side way to
+  // tell a chat model from an embedding one — ares-bge-m3 is listed exactly like qwen-3.8-27b.
+  // The only honest filter is local, driven by ALAN_EXCLUDE_MODELS; it is empty by default, so
+  // nothing is hidden unless the operator asks for it, and every dropped id is named in the report.
+  const exclude = exclusionNeedles();
+  const filtered: string[] = [];
+  const models = all.filter((m) => {
+    const idLower = m.id.toLowerCase();
+    if (exclude.length === 0 || !exclude.some((needle) => idLower.includes(needle))) return true;
+    filtered.push(`${m.id} [${ENV_EXCLUDE_MODELS}]`);
+    return false;
+  });
+
+  if (models.length === 0) {
+    throw new Error(
+      `Alan /models returned ${all.length} model(s) and all of them matched ${ENV_EXCLUDE_MODELS} — nothing to write.`
+    );
+  }
+
+  return { models, rawCount: list.length, duplicates, filtered };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -423,18 +566,36 @@ function extractModels(response: unknown): ProbeModel[] {
 // ─────────────────────────────────────────────────────────────────────────────
 const REPORT_PATH = join(EXT_DIR, "alan_models_report.txt");
 
-function buildReport(models: ProbeModel[], baseUrl: string, stamp: string): string {
+function buildReport(models: ProbeModel[], trace: RunTrace): string {
   const lines: string[] = [];
-  lines.push("=== ALAN (UGA) available models — generated by /ALAN_connector ===");
-  lines.push(`Generated : ${stamp}`);
-  lines.push(`Base URL  : ${baseUrl}`);
-  lines.push(`Models    : ${models.length}`);
+  lines.push(`=== ALAN (UGA) available models — generated by /${COMMAND_NAME} ===`);
+  lines.push(`Generated : ${trace.stamp}`);
+  lines.push(`Base URL  : ${trace.baseUrl}`);
+  lines.push(`Provider  : ${PROVIDER_ID} (models.json)`);
+  lines.push("");
+  lines.push("RUN — this file is written AFTER the config write, so it describes what models.json got:");
+  lines.push(`  gateway returned  : ${trace.rawCount} entr${trace.rawCount === 1 ? "y" : "ies"}`);
+  lines.push(`  duplicates dropped: ${listOr(trace.duplicates)}`);
+  lines.push(`  filtered out      : ${listOr(trace.filtered)}  (${ENV_EXCLUDE_MODELS}, empty by default)`);
+  lines.push(`  previous list     : ${trace.previousCount} model(s)`);
+  lines.push(`  written           : ${models.length} model(s)  ${deltaText(trace.previousCount, models.length)}`);
+  lines.push(`  default model     : ${trace.selectedId}  (settings.json defaultProvider=${PROVIDER_ID})`);
+  lines.push(`  hot-applied       : ${trace.applied ? "yes — running session switched" : "no — open /model to select"}`);
+  lines.push(`  files             : ${trace.modelsPath}`);
+  lines.push(`                      ${trace.settingsPath}`);
+  lines.push(`                      ${REPORT_PATH}`);
+  if (trace.backups.length > 0) lines.push(`  backups           : ${trace.backups.join(", ")}`);
   lines.push("");
   lines.push("Field legend (source of each value):");
   lines.push("  contextWindow : max INPUT tokens advertised by the gateway");
-  lines.push("                  (from max_input_tokens / max_model_len / n_ctx / ... ; '?' = none advertised)");
-  lines.push("  maxTokens     : max OUTPUT tokens advertised");
-  lines.push("                  (from max_output_tokens / max_tokens / ... ; '?' = none advertised)");
+  lines.push("                  (max_input_tokens / max_model_len / n_ctx / ...; DEFAULT_CONTEXT_WINDOW");
+  lines.push("                  when none is advertised, so this value is never '?')");
+  lines.push("  maxTokens     : max OUTPUT tokens WRITTEN to models.json (the value pi enforces)");
+  lines.push(`                  capped at ${OUTPUT_CAP} and at contextWindow - ${OUTPUT_CTX_RESERVE}, because the`);
+  lines.push("                  gateway advertises max_output_tokens == max_input_tokens (a litellm");
+  lines.push("                  routing artifact). Asking for the whole window as output makes the");
+  lines.push("                  server reject the request (400 ContextWindowExceededError).");
+  lines.push("  advertised out: the raw max_output_tokens from the gateway, before that cap");
   lines.push("  vision        : gateway advertises image input (info.meta.capabilities.vision).");
   lines.push("                  WARNING: the gateway advertises it for EVERY entry — including the");
   lines.push("                  embedding model ares-bge-m3 — so treat it as indicative only.");
@@ -444,13 +605,18 @@ function buildReport(models: ProbeModel[], baseUrl: string, stamp: string): stri
   lines.push("  created       : model creation date (UTC)");
   lines.push("Token counts use pi's own units (base 1000, K/M) so they match `pi --list-models`:");
   lines.push("262144 prints as 262.1K there and here. '?' = the gateway did not advertise a value.");
+  lines.push("When a limit is not advertised, the extension falls back to a documented default instead of");
+  lines.push("printing '?': those defaults are listed in the field legend above and in the source.");
   lines.push("This file never contains the API key.");
   lines.push("");
   models.forEach((m, i) => {
     lines.push(`${i + 1}) ${m.id}`);
     lines.push(`   name          : ${m.name ?? m.id}`);
     lines.push(`   contextWindow : ${m.contextWindow} tokens (${kText(m.contextWindow)})`);
-    lines.push(`   maxTokens     : ${m.maxTokens} tokens (${kText(m.maxTokens)})`);    lines.push(`   vision        : ${m.vision === undefined ? "?" : m.vision ? "yes" : "no"}`);
+    const capped = m.maxTokensAdvertised !== m.maxTokens ? `   [advertised ${m.maxTokensAdvertised}]` : "";
+    lines.push(`   maxTokens     : ${m.maxTokens} tokens (${kText(m.maxTokens)})${capped}`);
+    lines.push(`   advertised out: ${m.maxTokensAdvertised} tokens (${kText(m.maxTokensAdvertised)})`);
+    lines.push(`   vision        : ${m.vision === undefined ? "?" : m.vision ? "yes" : "no"}`);
     lines.push(`   capabilities  : ${m.capabilities ? m.capabilities.join(", ") : "?"}`);
     lines.push(`   derived from  : ${m.baseModelId ?? "-"}`);
     lines.push(`   active        : ${m.active === undefined ? "?" : m.active ? "yes" : "no"}`);
@@ -467,9 +633,9 @@ function buildReport(models: ProbeModel[], baseUrl: string, stamp: string): stri
   return lines.join("\n");
 }
 
-function writeReport(models: ProbeModel[], baseUrl: string): string | null {
+function writeReport(models: ProbeModel[], trace: RunTrace): string | null {
   try {
-    const content = buildReport(models, baseUrl, nowStamp());
+    const content = buildReport(models, trace);
     writeFileSync(REPORT_PATH, content, "utf8");
     return REPORT_PATH;
   } catch {
@@ -511,8 +677,8 @@ function loadExistingProviderKey(): string | undefined {
     if (!existsSync(modelsPath)) return undefined;
     const raw = readFileSync(modelsPath, "utf8").trim();
     if (!raw) return undefined;
-    const parsed = JSON.parse(raw) as { providers?: { alan?: { apiKey?: unknown } } };
-    const key = parsed.providers?.alan?.apiKey;
+    const parsed = JSON.parse(raw) as { providers?: Record<string, { apiKey?: unknown }> };
+    const key = parsed.providers?.[PROVIDER_ID]?.apiKey;
     if (typeof key === "string" && key.trim()) return key.trim();
   } catch {
     // Ignore unreadable provider config; the command can still ask for a key.
@@ -601,6 +767,71 @@ function restoreFile(backup: string | null, target: string): void {
   }
 }
 
+/** Reads the model id currently wired for this provider (or the global default). */
+function loadCurrentSelection(agentDir: string): { provider?: string; model?: string } {
+  try {
+    const settingsJson = readJson<SettingsJson>(join(agentDir, "settings.json"), {});
+    const model = typeof settingsJson.defaultModel === "string" ? settingsJson.defaultModel : undefined;
+    const provider = typeof settingsJson.defaultProvider === "string" ? settingsJson.defaultProvider : undefined;
+    return { provider, model };
+  } catch {
+    return {};
+  }
+}
+
+function loadProviderModelIds(agentDir: string): string[] {
+  try {
+    const modelsJson = readJson<ModelsJson>(join(agentDir, "models.json"), {});
+    const provider = modelsJson.providers?.[PROVIDER_ID];
+    if (!isRecord(provider) || !Array.isArray(provider.models)) return [];
+    return (provider.models as any[])
+      .filter((m) => isRecord(m) && typeof m.id === "string")
+      .map((m) => m.id as string);
+  } catch {
+    return [];
+  }
+}
+
+/** Ids dropped on purpose by the service filter, parsed out of the "id [reason]" entries. */
+function filteredIds(filtered: string[]): Set<string> {
+  return new Set(filtered.map((f) => f.split(" [")[0].trim()));
+}
+
+/**
+ * Gate against a truncated gateway answer silently deleting models.
+ * Only an UNEXPLAINED shrink is gated: ids that this very run dropped on purpose (ALAN_EXCLUDE_MODELS)
+ * are subtracted first, so configuring a filter never asks for a forced override.
+ * A shorter list must be confirmed in the TUI, or forced with ENV_ALLOW_SHRINK=1. In headless mode
+ * without the override the run aborts BEFORE any write, so automation never loses models.
+ */
+async function confirmShrink(
+  ctx: any, // ExtensionUIContext: typed loosely so the extension stays a single file
+  previous: number,
+  next: number,
+  explained = 0
+): Promise<{ ok: boolean; reason?: string }> {
+  if (previous <= 0) return { ok: true };
+  const expected = Math.max(0, previous - explained);
+  if (next >= expected) return { ok: true };
+
+  const lost = expected - next;
+  const because = explained > 0 ? ` (${explained} already dropped on purpose by ${ENV_EXCLUDE_MODELS})` : "";
+  const reason =
+    `${SERVICE} now lists ${next} model(s) where ${expected} were expected${because}: ${lost} model(s) would be REMOVED from models.json. ` +
+    "That is correct when models were retired upstream, and a red flag when the gateway answer is truncated.";
+
+  if (/^(1|true|yes)$/i.test((env[ENV_ALLOW_SHRINK] ?? "").trim())) {
+    return { ok: true, reason: `${ENV_ALLOW_SHRINK}=1 — shrink accepted (${previous} → ${next})` };
+  }
+
+  if (ctx.hasUI) {
+    const ok = await ctx.ui.confirm(`${COMMAND_NAME}: model list shrank`, reason);
+    return ok ? { ok: true } : { ok: false, reason: `shrink refused (${previous} → ${next}) — nothing written` };
+  }
+
+  return { ok: false, reason: `${reason} Re-run with ${ENV_ALLOW_SHRINK}=1 to accept it headless.` };
+}
+
 function writeAlanConfig(
   agentDir: string,
   baseUrl: string,
@@ -635,7 +866,7 @@ function writeAlanConfig(
     throw new Error(`Selected model '${selectedId}' is not in the probed model list.`);
   }
 
-  const previousAlan = modelsJson.providers?.["alan"];
+  const previousAlan = modelsJson.providers?.[PROVIDER_ID];
   const alan: AlanProvider = isRecord(previousAlan) ? { ...(previousAlan as AlanProvider) } : {};
   for (const key of ["baseUrl", "api", "apiKey", "models"]) {
     delete alan[key];
@@ -649,10 +880,10 @@ function writeAlanConfig(
 
   modelsJson.providers = {
     ...(modelsJson.providers ?? {}),
-    alan,
+    [PROVIDER_ID]: alan,
   };
 
-  settingsJson.defaultProvider = "alan";
+  settingsJson.defaultProvider = PROVIDER_ID;
   settingsJson.defaultModel = selectedId;
 
   // Pre-write validation
@@ -676,19 +907,26 @@ function writeAlanConfig(
     throw new Error(`Failed to write pi config: ${(e as Error).message}`);
   }
 
-  // Post-write verification
+  // Post-write verification: the written list must EQUALS the probed list, id by id, in order,
+  // with no duplicate and no leftover — not merely contain the selected id.
   try {
     const modelsAfter = readJson<ModelsJson>(modelsPath, {});
     const settingsAfter = readJson<SettingsJson>(settingsPath, {});
-    const alanAfter = modelsAfter.providers?.["alan"];
+    const alanAfter = modelsAfter.providers?.[PROVIDER_ID];
+    const written = isRecord(alanAfter) && Array.isArray(alanAfter.models) ? (alanAfter.models as unknown[]) : [];
+    const writtenIds = written.filter(isRecord).map((m) => m.id).filter((id): id is string => typeof id === "string");
+    const expectedIds = newModels.map((m) => m.id);
+    const sameList =
+      writtenIds.length === expectedIds.length &&
+      writtenIds.every((id, i) => id === expectedIds[i]) &&
+      new Set(writtenIds).size === writtenIds.length;
 
     const ok =
       isRecord(alanAfter) &&
       alanAfter.baseUrl === baseUrl &&
       alanAfter.api === "openai-completions" &&
-      Array.isArray(alanAfter.models) &&
-      alanAfter.models.some((m: any) => m.id === selectedId) &&
-      settingsAfter.defaultProvider === "alan" &&
+      sameList &&
+      settingsAfter.defaultProvider === PROVIDER_ID &&
       settingsAfter.defaultModel === selectedId;
 
     if (!ok) throw new Error("post-write verification failed");
@@ -764,24 +1002,29 @@ function modelPicker(
 // Command
 // ─────────────────────────────────────────────────────────────────────────────
 export default function (pi: ExtensionAPI) {
-  pi.registerCommand("ALAN_connector", {
+  pi.registerCommand(COMMAND_NAME, {
     description:
       "Self-contained ALAN (UGA) service <> pi connector implemented entirely in TypeScript. " +
-      "It probes {baseUrl}/models directly, shows a model picker below the prompt, then writes " +
-      "providers.alan into ~/.pi/agent/models.json and defaultProvider/defaultModel into " +
+      "It probes {baseUrl}/models directly and REBUILDS providers.alan.models from scratch on every " +
+      "run (no append, no stale model): duplicate ids and ids matching ALAN_EXCLUDE_MODELS are " +
+      "dropped, a SHORTER list needs an interactive confirmation or ALAN_ALLOW_SHRINK=1, and an " +
+      "empty/failed probe aborts before any write. It shows a model picker below the prompt (starting " +
+      "on the model currently wired for alan), writes providers.alan into ~/.pi/agent/models.json " +
+      "(other providers untouched) and defaultProvider/defaultModel into " +
       "~/.pi/agent/settings.json (with .bak_yyyyMMdd_HHmmss backups), and hot-applies the selected " +
-      "model to the running session when possible. On every run it rewrites alan_models_report.txt (next to " +
-      "this extension) with the full model list and main properties — context window, max output tokens, " +
-      "vision, capabilities — for an informed choice; the report never contains the API key. " +
+      "model to the running session when possible. AFTER a successful write it rewrites " +
+      "alan_models_report.txt (next to this extension) with the run trace — entries received, " +
+      "duplicates/filters dropped, previous vs written count — plus context window, max output " +
+      "tokens, vision and capabilities per model; the report never contains the API key. " +
       "Uses no PowerShell scripts and no probe_result.json. " +
-      "If no key is supplied, it reads the key from api_config.json next to this extension, then from " +
+      "If no key is supplied, it reads ALAN_API_KEY, then api_config.json next to this extension, then " +
       "the existing providers.alan.apiKey value in models.json. Keys supplied as an argument or entered " +
       "interactively are saved to api_config.json so they are not required every time.",
     getArgumentCompletions: () => [],
     handler: async (args, ctx) => {
       const parts = args.trim().split(/\s+/).filter(Boolean);
       if (parts.length > 1 || (parts.length === 1 && parts[0].startsWith("-"))) {
-        throw new Error("no arguments accepted — /ALAN_connector [<apiKey>]");
+        throw new Error(`no arguments accepted — /${COMMAND_NAME} [<apiKey>]`);
       }
 
       const argKey = parts.length === 1 ? parts[0] : undefined;
@@ -813,10 +1056,10 @@ export default function (pi: ExtensionAPI) {
         return extractModels(response);
       };
 
-      let models: ProbeModel[] | undefined;
+      let probe: ProbeResult | undefined;
 
       try {
-        models = await doProbe(apiKey);
+        probe = await doProbe(apiKey);
       } catch (e) {
         const status = (e as AlanHttpError).status;
         const authRejected = status === 401 || status === 403;
@@ -828,19 +1071,19 @@ export default function (pi: ExtensionAPI) {
             : "ALAN (UGA) API key";
           const key = await ctx.ui.input(prompt, "");
           if (!key) {
-            ctx.ui.notify("/ALAN_connector: no API key provided — nothing written", "warning");
+            ctx.ui.notify(`/${COMMAND_NAME}: no API key provided — nothing written`, "warning");
             return;
           }
           apiKey = key.trim();
           keySource = "prompt";
           try {
-            models = await doProbe(apiKey);
+            probe = await doProbe(apiKey);
           } catch (e2) {
             throw new Error(`Alan API request failed after entering key: ${(e2 as Error).message}`);
           }
         } else if (authRejected) {
           if (!apiKey) {
-            throw new Error("API key required — paste it as the only argument: /ALAN_connector <apiKey>");
+            throw new Error(`API key required — paste it as the only argument: /${COMMAND_NAME} <apiKey>`);
           }
           throw new Error(`Alan API request failed with HTTP ${status} — check the API key.`);
         } else {
@@ -853,22 +1096,22 @@ export default function (pi: ExtensionAPI) {
         if (ctx.hasUI) {
           const key = await ctx.ui.input("ALAN (UGA) API key", "");
           if (!key) {
-            ctx.ui.notify("/ALAN_connector: no API key provided — nothing written", "warning");
+            ctx.ui.notify(`/${COMMAND_NAME}: no API key provided — nothing written`, "warning");
             return;
           }
           apiKey = key.trim();
           keySource = "prompt";
           try {
-            models = await doProbe(apiKey);
+            probe = await doProbe(apiKey);
           } catch (e2) {
             throw new Error(`Alan API request failed after entering key: ${(e2 as Error).message}`);
           }
         } else {
-          throw new Error("API key required — paste it as the only argument: /ALAN_connector <apiKey>");
+          throw new Error(`API key required — paste it as the only argument: /${COMMAND_NAME} <apiKey>`);
         }
       }
 
-      if (!models) {
+      if (!probe) {
         throw new Error("No models were retrieved from Alan.");
       }
 
@@ -877,26 +1120,61 @@ export default function (pi: ExtensionAPI) {
         saveStoredApiKey(apiKey);
       }
 
+      const models = probe.models; // fresh list: de-duplicated, filtered, replaced as a whole
       if (models.length === 0) {
         throw new Error("Alan /models returned no usable models.");
       }
 
-      // Write the non-secret model report (list + main properties) on every run.
-      const reportPath = writeReport(models, baseUrl);
+      const agentDir = resolvePiAgentDir();
+      const previousIds = loadProviderModelIds(agentDir);
+      const previous = previousIds.length;
+      const deliberate = filteredIds(probe.filtered);
+      const explained = previousIds.filter((id) => deliberate.has(id)).length;
+
+      // List-hygiene gate: an unintended shrink is confirmed or forced, never written silently.
+      const shrink = await confirmShrink(ctx, previous, models.length, explained);
+      if (!shrink.ok) {
+        const line = `[${WIDGET_KEY}] ${shrink.reason}`;
+        if (ctx.hasUI) {
+          ctx.ui.notify(`/${COMMAND_NAME}: ${shrink.reason}`, "warning");
+          ctx.ui.setWidget(WIDGET_KEY, [line], { placement: "belowEditor" });
+        } else {
+          console.log(line);
+        }
+        return;
+      }
+      if (shrink.reason && ctx.hasUI) {
+        ctx.ui.notify(`/${COMMAND_NAME}: ${shrink.reason}`, "warning");
+      }
+
+      // Start the picker on the model currently wired for this provider, when it is still listed.
+      let startIndex = 0;
+      const current = loadCurrentSelection(agentDir);
+      const knownIds = loadProviderModelIds(agentDir);
+      const preferredId =
+        current.provider === PROVIDER_ID && current.model && models.some((m) => m.id === current.model)
+          ? current.model
+          : knownIds.find((id) => models.some((m) => m.id === id));
+      if (preferredId) {
+        const idx = models.findIndex((m) => m.id === preferredId);
+        if (idx >= 0) startIndex = idx;
+      }
 
       let modelIndex: number | undefined;
       if (ctx.hasUI && models.length > 1) {
         modelIndex = await ctx.ui.custom<number | undefined>(
           (tui: any, theme: any, kb: KeybindingsManager, done: (i?: number) => void) =>
-            modelPicker(models, theme, kb, tui, 0, done)
+            modelPicker(models, theme, kb, tui, startIndex, done)
         );
         if (modelIndex === undefined) {
-          const reportNote = reportPath ? ` — model report saved: ${reportPath}` : "";
-          ctx.ui.notify(`/ALAN_connector: cancelled — nothing written${reportNote}`, "warning");
+          ctx.ui.notify(
+            `/${COMMAND_NAME}: cancelled — nothing written (models.json unchanged, previous report kept)`,
+            "warning"
+          );
           return;
         }
       } else {
-        modelIndex = 0;
+        modelIndex = startIndex;
       }
 
       const selected = models[modelIndex];
@@ -904,14 +1182,13 @@ export default function (pi: ExtensionAPI) {
         throw new Error(`Selected model index ${modelIndex} is not in the probed model list.`);
       }
 
-      const agentDir = resolvePiAgentDir();
-      writeAlanConfig(agentDir, baseUrl, apiKey, models, selected.id);
+      const write = writeAlanConfig(agentDir, baseUrl, apiKey, models, selected.id);
 
       let applied = false;
       try {
         const registry = (ctx as any).modelRegistry;
         await registry.refresh();
-        const live = registry.find("alan", selected.id);
+        const live = registry.find(PROVIDER_ID, selected.id);
         if (live) {
           applied = Boolean(await pi.setModel(live));
         }
@@ -919,17 +1196,40 @@ export default function (pi: ExtensionAPI) {
         // Non-fatal: config is already written.
       }
 
+      // Report LAST: it is the trace of a COMPLETED write, never of an intention.
+      const trace: RunTrace = {
+        stamp: nowStamp(),
+        baseUrl,
+        rawCount: probe.rawCount,
+        duplicates: probe.duplicates,
+        filtered: probe.filtered,
+        previousCount: previous,
+        selectedId: selected.id,
+        applied,
+        modelsPath: write.modelsPath,
+        settingsPath: write.settingsPath,
+        backups: write.backups,
+        reportPath: null,
+      };
+      trace.reportPath = writeReport(models, trace);
+      const reportPath = trace.reportPath;
+
+      const delta = deltaText(previous, models.length);
       const reportNote = reportPath ? ` — report: ${reportPath}` : " — report: not saved";
       const resultLine = applied
-        ? `[ALAN_connector] ALAN active: ${selected.id} — no restart needed${reportNote}`
-        : `[ALAN_connector] ALAN config written: ${selected.id} — open /model to select${reportNote}`;
+        ? `[${WIDGET_KEY}] ALAN active: ${selected.id} — ${models.length} model(s) ${delta} — no restart needed${reportNote}`
+        : `[${WIDGET_KEY}] ALAN config written: ${selected.id} — ${models.length} model(s) ${delta} — open /model to select${reportNote}`;
+
+      const dropped = [
+        ...probe.duplicates.map((d) => `${d} (duplicate)`),
+        ...probe.filtered.map((f) => `${f} (filtered)`),
+      ];
+      const lines = dropped.length > 0 ? [resultLine, `[${WIDGET_KEY}] dropped: ${dropped.join(", ")}`] : [resultLine];
 
       if (ctx.hasUI) {
-        ctx.ui.setWidget("ALAN_connector", [`${resultLine} — self-contained TypeScript implementation`], {
-          placement: "belowEditor",
-        });
+        ctx.ui.setWidget(WIDGET_KEY, lines, { placement: "belowEditor" });
       } else {
-        console.log(resultLine);
+        console.log(lines.join("\n"));
       }
     },
   });

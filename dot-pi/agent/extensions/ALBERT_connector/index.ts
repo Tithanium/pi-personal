@@ -26,16 +26,33 @@
  *
  * What it does:
  *   1. Calls GET {baseUrl}/models directly from Node.
- *   2. Keeps only chat-capable models (type text-generation / image-text-to-text).
- *   3. Writes albert_models_report.txt (model list + properties for an informed choice).
- *   4. Lets the user pick a model in a TUI picker (or defaults to the first model in headless mode).
+ *   2. Builds the model list FROM SCRATCH on every run: no cache, no append. Duplicate ids are
+ *      dropped (first occurrence wins), non-chat types are dropped, ids matching
+ *      ALBERT_EXCLUDE_MODELS are dropped, and the result REPLACES providers.albert.models entirely
+ *      (see the list-update contract below).
+ *   3. Refuses to write when the new list is SHORTER than the stored one, unless ALBERT_ALLOW_SHRINK=1
+ *      or the user confirms the shrink in the TUI: a truncated API answer can no longer silently
+ *      remove models from models.json.
+ *   4. Lets the user pick a model in a TUI picker that starts on the model currently wired for albert;
+ *      in headless mode that same model is kept (the first one when nothing is wired yet).
  *   5. Writes providers.albert into ~/.pi/agent/models.json (never touching providers.alan).
  *   6. Sets defaultProvider/defaultModel in ~/.pi/agent/settings.json.
  *   7. Creates timestamped .bak_yyyyMMdd_HHmmss backups before writing, unless the
  *      latest existing backup already has identical content (avoids redundant backups).
- *   8. Hot-applies the selected model to the running session when possible.
- *   9. Reuses the stored API key from api_config.json (or existing models.json) on later runs.
- *  10. Best-effort GET {baseUrl}/me → shows the key owner + worst-case account rate limits.
+ *   8. Writes albert_models_report.txt AFTER a successful write, so the report is the trace of what
+ *      actually reached models.json — a cancelled run leaves the previous report in place.
+ *   9. Hot-applies the selected model to the running session when possible.
+ *  10. Reuses the stored API key from api_config.json (or existing models.json) on later runs.
+ *  11. Best-effort GET {baseUrl}/me → shows the key owner + worst-case account rate limits.
+ *
+ * List-update contract (mirrored one-for-one in /ALAN_connector):
+ *   - one probe = one fresh list; nothing is merged with a previous run;
+ *   - duplicate ids are dropped, and every dropped id is named in the report (with its reason);
+ *   - providers.albert.models is deleted then reassigned, so a model retired upstream disappears here;
+ *   - every other provider of models.json (notably "alan" and hand-written ones such as
+ *     "alan-ragcap") is preserved untouched;
+ *   - a shrink needs an explicit confirmation, or ALBERT_ALLOW_SHRINK=1 in headless mode;
+ *   - an answer that yields no usable model aborts before any write.
  *
  * NOTHING in this file reads, writes or imports the ALAN connector.
  */
@@ -50,8 +67,13 @@ import { fileURLToPath } from "node:url";
 // Constants
 // ─────────────────────────────────────────────────────────────────────────────
 const PROVIDER_ID = "albert";
+const SERVICE = "ALBERT";
 const WIDGET_KEY = "ALBERT_connector";
 const COMMAND_NAME = "ALBERT_connector";
+/** Comma-separated, case-insensitive id substrings to drop (e.g. "ocr,embed"). Empty by default. */
+const ENV_EXCLUDE_MODELS = "ALBERT_EXCLUDE_MODELS";
+/** Set to 1/true/yes to accept a shorter model list without an interactive confirmation. */
+const ENV_ALLOW_SHRINK = "ALBERT_ALLOW_SHRINK";
 
 /** Albert's OpenAI-compatible base. pi's openai-completions client appends "/chat/completions". */
 const DEFAULT_BASE_URL = "https://albert.api.etalab.gouv.fr/v1";
@@ -64,6 +86,17 @@ const DEFAULT_CONTEXT_WINDOW = 131_072;
 /** Hard ceiling for the generated maxTokens value when the API reports no output limit. */
 const DEFAULT_MAX_TOKENS = 32_768;
 const FETCH_TIMEOUT_MS = 20_000;
+
+/**
+ * Ceiling applied to `maxTokens` when the API DOES advertise an output limit (ported from
+ * /ALAN_connector, where the litellm gateway advertises max_output_tokens == max_input_tokens and
+ * pi then demands the whole window as output → 400 ContextWindowExceededError). Albert reports no
+ * output limit today, but a future one must not reintroduce that failure.
+ */
+const OUTPUT_CAP = 32_768;
+/** Prompt headroom kept free below contextWindow when capping maxTokens (output never < 1024). */
+const OUTPUT_CTX_RESERVE = 16_384;
+const MIN_OUTPUT_TOKENS = 1_024;
 
 /**
  * Model types that can serve POST /v1/chat/completions.
@@ -106,6 +139,8 @@ interface ProbeModel {
   maxTokens: number;
   /** true when maxTokens was DERIVED from the context window (Albert reports no output limit). */
   maxTokensDerived?: boolean;
+  /** true when an advertised output limit was CAPPED by safeMaxTokens. */
+  maxTokensCapped?: boolean;
   input?: Array<"text" | "image">;
   costInput?: number;
   costOutput?: number;
@@ -188,6 +223,35 @@ function countRouters(limits: AccountInfo["limits"]): number {
     if (typeof l.routerId === "number") ids.add(String(l.routerId));
   }
   return ids.size;
+}
+
+/**
+ * Everything one probe produced, so the report can state exactly what came in and what went out.
+ */
+interface ProbeResult {
+  models: ProbeModel[]; // de-duplicated, filtered, gateway order: EXACTLY what gets written
+  rawCount: number; // entries the API returned, before any drop
+  duplicates: string[]; // ids seen more than once (first occurrence kept)
+  filtered: string[]; // ids dropped by the service filter, as "id [reason]" (see extractModels)
+}
+
+/** Facts about one completed run, consumed by the report builder. */
+interface RunTrace {
+  stamp: string;
+  baseUrl: string;
+  rawCount: number;
+  duplicates: string[];
+  filtered: string[];
+  previousCount: number;
+  selectedId: string;
+  applied: boolean;
+  modelsPath: string;
+  settingsPath: string;
+  backups: string[];
+  reportPath: string | null;
+  /** Albert-only: GET /v1/me result (best effort). */
+  account?: AccountInfo;
+  accountError?: string;
 }
 
 class AlbertHttpError extends Error {
@@ -343,6 +407,77 @@ function derivedMaxTokens(contextWindow: number): number {
   return Math.max(1024, Math.min(DEFAULT_MAX_TOKENS, Math.floor(contextWindow / 4)));
 }
 
+/** Needles from ENV_EXCLUDE_MODELS: lower-case, trimmed, empty entries removed. */
+function exclusionNeedles(): string[] {
+  return (env[ENV_EXCLUDE_MODELS] ?? "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function listOr(items: string[]): string {
+  return items.length === 0 ? "(none)" : items.join(", ");
+}
+
+/** Human-readable "previous → written" delta for the widget line and the report. */
+function deltaText(previous: number, next: number): string {
+  if (previous <= 0) return "(first write)";
+  const d = next - previous;
+  if (d === 0) return "(unchanged)";
+  return d > 0 ? `(+${d} vs previous)` : `(${d} vs previous)`;
+}
+
+/**
+ * Output budget when the API DOES advertise a limit: never above OUTPUT_CAP, and never above
+ * contextWindow - OUTPUT_CTX_RESERVE, so a request always keeps real prompt headroom.
+ */
+function safeMaxTokens(advertisedOut: number, contextWindow: number): number {
+  const ceiling = Math.min(advertisedOut, OUTPUT_CAP);
+  const ctxRoom = Math.max(MIN_OUTPUT_TOKENS, contextWindow - OUTPUT_CTX_RESERVE);
+  return Math.max(1, Math.min(ceiling, ctxRoom));
+}
+
+/** Ids dropped on purpose by the service filter, parsed out of the "id [reason]" entries. */
+function filteredIds(filtered: string[]): Set<string> {
+  return new Set(filtered.map((f) => f.split(" [")[0].trim()));
+}
+
+/**
+ * Gate against a truncated API answer silently deleting models.
+ * Only an UNEXPLAINED shrink is gated: ids that this very run dropped on purpose (non-chat types,
+ * ALBERT_EXCLUDE_MODELS) are subtracted first, so configuring a filter never asks for a forced
+ * override. A shorter list must be confirmed in the TUI, or forced with ENV_ALLOW_SHRINK=1. In
+ * headless mode without the override the run aborts BEFORE any write, so automation never loses models.
+ */
+async function confirmShrink(
+  ctx: any, // ExtensionUIContext: typed loosely so the extension stays a single file
+  previous: number,
+  next: number,
+  explained = 0
+): Promise<{ ok: boolean; reason?: string }> {
+  if (previous <= 0) return { ok: true };
+  const expected = Math.max(0, previous - explained);
+  if (next >= expected) return { ok: true };
+
+  const lost = expected - next;
+  const because =
+    explained > 0 ? ` (${explained} already dropped on purpose: non-chat type or ${ENV_EXCLUDE_MODELS})` : "";
+  const reason =
+    `${SERVICE} now lists ${next} model(s) where ${expected} were expected${because}: ${lost} model(s) would be REMOVED from models.json. ` +
+    "That is correct when models were retired upstream, and a red flag when the API answer is truncated.";
+
+  if (/^(1|true|yes)$/i.test((env[ENV_ALLOW_SHRINK] ?? "").trim())) {
+    return { ok: true, reason: `${ENV_ALLOW_SHRINK}=1 — shrink accepted (${previous} → ${next})` };
+  }
+
+  if (ctx.hasUI) {
+    const ok = await ctx.ui.confirm(`${COMMAND_NAME}: model list shrank`, reason);
+    return ok ? { ok: true } : { ok: false, reason: `shrink refused (${previous} → ${next}) — nothing written` };
+  }
+
+  return { ok: false, reason: `${reason} Re-run with ${ENV_ALLOW_SHRINK}=1 to accept it headless.` };
+}
+
 function isChatCapable(type: unknown): boolean {
   if (typeof type !== "string" || !type.trim()) return true; // unknown type → keep (fail-open)
   return CHAT_MODEL_TYPES.includes(type.trim().toLowerCase());
@@ -418,11 +553,11 @@ async function fetchModels(baseUrl: string, apiKey: string | undefined): Promise
   return httpGetJson(`${baseUrl}/models`, apiKey, FETCH_TIMEOUT_MS);
 }
 
-/** Best-effort key/account inspection. Returns undefined on any problem — never throws. */
-async function fetchAccountInfo(baseUrl: string, apiKey: string): Promise<AccountInfo | undefined> {
+/** Best-effort key/account inspection. Never throws — returns the error text for the report. */
+async function fetchAccountInfo(baseUrl: string, apiKey: string): Promise<{ account?: AccountInfo; error?: string }> {
   try {
     const resp = await httpGetJson(`${baseUrl}/me`, apiKey, 8_000);
-    if (!isRecord(resp)) return undefined;
+    if (!isRecord(resp)) return { error: "GET /v1/me returned a non-object payload" };
 
     const limits = Array.isArray(resp.limits)
       ? resp.limits
@@ -436,17 +571,21 @@ async function fetchAccountInfo(baseUrl: string, apiKey: string): Promise<Accoun
       : [];
 
     return {
-      email: typeof resp.email === "string" ? resp.email : undefined,
-      organizationId: typeof resp.organization_id === "number" ? resp.organization_id : undefined,
-      permissions: Array.isArray(resp.permissions) ? resp.permissions.filter((p): p is string => typeof p === "string") : [],
-      limits,
+      account: {
+        email: typeof resp.email === "string" ? resp.email : undefined,
+        organizationId: typeof resp.organization_id === "number" ? resp.organization_id : undefined,
+        permissions: Array.isArray(resp.permissions)
+          ? resp.permissions.filter((p): p is string => typeof p === "string")
+          : [],
+        limits,
+      },
     };
-  } catch {
-    return undefined;
+  } catch (e) {
+    return { error: (e as Error).message };
   }
 }
 
-function extractModels(response: unknown): ProbeModel[] {
+function extractModels(response: unknown): ProbeResult {
   let list: unknown[] | undefined;
 
   if (Array.isArray(response)) {
@@ -461,8 +600,19 @@ function extractModels(response: unknown): ProbeModel[] {
   }
 
   const all: ProbeModel[] = [];
+  const seen = new Set<string>();
+  const duplicates: string[] = [];
   for (const entry of list) {
     if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id.trim()) continue;
+
+    // One id = one entry in models.json. An API that repeats an id must not produce a duplicated
+    // model list (pi would show the same model twice in /model).
+    const id = entry.id.trim();
+    if (seen.has(id)) {
+      duplicates.push(id);
+      continue;
+    }
+    seen.add(id);
 
     const type = normalizeType(entry.type);
     const contextWindow = extractLimit(entry, CTX_NAMES, DEFAULT_CONTEXT_WINDOW);
@@ -473,13 +623,14 @@ function extractModels(response: unknown): ProbeModel[] {
     const costs = isRecord(entry.costs) ? entry.costs : undefined;
 
     all.push({
-      id: entry.id,
+      id,
       // Albert has no display-name field; its first alias is the closest human label.
       name: typeof entry.name === "string" && entry.name.trim() ? entry.name : aliases[0],
       type,
       contextWindow,
-      maxTokens: reportedMaxOut > 0 ? reportedMaxOut : derivedMaxTokens(contextWindow),
+      maxTokens: reportedMaxOut > 0 ? safeMaxTokens(reportedMaxOut, contextWindow) : derivedMaxTokens(contextWindow),
       maxTokensDerived: reportedMaxOut <= 0,
+      maxTokensCapped: reportedMaxOut > 0 && safeMaxTokens(reportedMaxOut, contextWindow) < reportedMaxOut,
       input: type === "image-text-to-text" ? ["text", "image"] : undefined,
       costInput: costs ? toNonNegativeNumber(costs.prompt_tokens) ?? undefined : undefined,
       costOutput: costs ? toNonNegativeNumber(costs.completion_tokens) ?? undefined : undefined,
@@ -493,12 +644,36 @@ function extractModels(response: unknown): ProbeModel[] {
     throw new Error("Albert /v1/models response contained no model entries with a valid id.");
   }
 
-  // Keep only models that can actually serve /v1/chat/completions.
-  const chatCapable = all.filter((m) => isChatCapable(m.type));
-  if (chatCapable.length > 0) return chatCapable;
+  // Keep only models that can actually serve /v1/chat/completions, then apply the optional local
+  // denylist (ALBERT_EXCLUDE_MODELS, empty by default). Every dropped id is kept, with its reason,
+  // so the report can name exactly what did not reach models.json.
+  const filtered: string[] = [];
+  const beforeType = all.filter((m) => {
+    if (isChatCapable(m.type)) return true;
+    filtered.push(`${m.id} [type=${m.type ?? "?"}]`);
+    return false;
+  });
+  const exclude = exclusionNeedles();
+  const models = beforeType.filter((m) => {
+    if (exclude.length === 0) return true;
+    const idLower = m.id.toLowerCase();
+    if (!exclude.some((needle) => idLower.includes(needle))) return true;
+    filtered.push(`${m.id} [${ENV_EXCLUDE_MODELS}]`);
+    return false;
+  });
 
-  // Fail-open: a future enum value must not brick the connector.
-  return all;
+  if (models.length > 0) return { models, rawCount: list.length, duplicates, filtered };
+
+  // Fail-open: a future type enum value must not brick the connector. Only reachable when the API
+  // returns nothing chat-capable AND the local denylist removed everything — then write nothing
+  // rather than a list of models that cannot answer.
+  if (filtered.length < all.length) {
+    return { models: all, rawCount: list.length, duplicates, filtered: [] };
+  }
+
+  throw new Error(
+    `Albert /v1/models returned ${all.length} model(s) and all of them were filtered out — nothing to write.`
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -506,29 +681,39 @@ function extractModels(response: unknown): ProbeModel[] {
 // ─────────────────────────────────────────────────────────────────────────────
 const REPORT_PATH = join(EXT_DIR, "albert_models_report.txt");
 
-function buildReport(
-  models: ProbeModel[],
-  baseUrl: string,
-  stamp: string,
-  account: AccountInfo | undefined,
-  accountError: string | undefined
-): string {
+function buildReport(models: ProbeModel[], trace: RunTrace): string {
   const lines: string[] = [];
-  lines.push("=== Albert API (DINUM/Etalab) available models — generated by /ALBERT_connector ===");
-  lines.push(`Generated : ${stamp}`);
-  lines.push(`Base URL  : ${baseUrl}`);
-  lines.push(`Models    : ${models.length} (chat-capable only: ${CHAT_MODEL_TYPES.join(", ")})`);
+  lines.push(`=== Albert API (DINUM/Etalab) available models — generated by /${COMMAND_NAME} ===`);
+  lines.push(`Generated : ${trace.stamp}`);
+  lines.push(`Base URL  : ${trace.baseUrl}`);
+  lines.push(`Provider  : ${PROVIDER_ID} (models.json)`);
+  lines.push("");
+  lines.push("RUN — this file is written AFTER the config write, so it describes what models.json got:");
+  lines.push(`  API returned      : ${trace.rawCount} entr${trace.rawCount === 1 ? "y" : "ies"}`);
+  lines.push(`  duplicates dropped: ${listOr(trace.duplicates)}`);
+  lines.push(`  filtered out      : ${listOr(trace.filtered)}`);
+  lines.push(`  filter rules      : chat-capable types (${CHAT_MODEL_TYPES.join(", ")}) + ${ENV_EXCLUDE_MODELS}`);
+  lines.push(`  previous list     : ${trace.previousCount} model(s)`);
+  lines.push(`  written           : ${models.length} model(s)  ${deltaText(trace.previousCount, models.length)}`);
+  lines.push(`  default model     : ${trace.selectedId}  (settings.json defaultProvider=${PROVIDER_ID})`);
+  lines.push(`  hot-applied       : ${trace.applied ? "yes — running session switched" : "no — open /model to select"}`);
+  lines.push(`  files             : ${trace.modelsPath}`);
+  lines.push(`                      ${trace.settingsPath}`);
+  lines.push(`                      ${REPORT_PATH}`);
+  if (trace.backups.length > 0) lines.push(`  backups           : ${trace.backups.join(", ")}`);
   lines.push("");
   lines.push("Field legend (source of each value):");
   lines.push("  contextWindow : Albert's max_context_length (max INPUT tokens), reported by the API");
-  lines.push("  maxTokens     : max OUTPUT tokens. Albert reports NO output limit, so this is");
+  lines.push("  maxTokens     : max OUTPUT tokens. Albert reports NO output limit today, so this is");
   lines.push("                  DERIVED = max(1024, min(32768, contextWindow / 4)) — marked [derived].");
+  lines.push("                  If the API ever reports a limit, it is capped like ALAN's (see [capped]).");
   lines.push("  vision        : DERIVED from type == image-text-to-text (Albert has no vision flag)");
   lines.push("  costs         : costs.prompt_tokens / costs.completion_tokens, per MILLION tokens");
   lines.push("  aliases       : every alias the API lists (the first one is used as the display name)");
   lines.push("  created       : model creation date (UTC) from the `created` epoch");
   lines.push("Token counts use pi's own units (base 1000, K/M) so they match `pi --list-models`:");
-  lines.push("131072 prints as 131.1K there and here. '?' = the API did not advertise a value.");
+  lines.push("131072 prints as 131.1K there and here. '?' = the API did not advertise a value;");
+  lines.push("when a limit is missing the extension falls back to a documented default (131072 in / 32768 out).");
   lines.push("This file never contains the API key.");
   lines.push("");
   models.forEach((m, i) => {
@@ -537,7 +722,7 @@ function buildReport(
     lines.push(`   type          : ${m.type ?? "?"}`);
     lines.push(`   contextWindow : ${m.contextWindow} tokens (${kText(m.contextWindow)})`);
     lines.push(
-      `   maxTokens     : ${m.maxTokens} tokens (${kText(m.maxTokens)})${m.maxTokensDerived ? "  [derived]" : ""}`
+      `   maxTokens     : ${m.maxTokens} tokens (${kText(m.maxTokens)})${m.maxTokensDerived ? "  [derived]" : ""}${m.maxTokensCapped ? "  [capped]" : ""}`
     );
     lines.push(`   vision        : ${m.input?.includes("image") ? "yes" : "no (derived from type)"}`);
     lines.push(`   costs /M tok  : input ${m.costInput ?? "?"} · output ${m.costOutput ?? "?"}`);
@@ -548,6 +733,7 @@ function buildReport(
   });
 
   lines.push("ACCOUNT (GET /v1/me — best effort, never required)");
+  const account = trace.account;
   if (account) {
     lines.push(`   email         : ${account.email ?? "?"}`);
     lines.push(`   organisation  : ${account.organizationId ?? "?"}`);
@@ -564,7 +750,7 @@ function buildReport(
       lines.push("   rate limits   : not advertised");
     }
   } else {
-    lines.push(`   unavailable   : ${accountError ?? "GET /v1/me returned nothing usable"}`);
+    lines.push(`   unavailable   : ${trace.accountError ?? "GET /v1/me returned nothing usable"}`);
   }
   lines.push("");
   lines.push("NOT exposed by the Albert API (no endpoint reports them):");
@@ -575,14 +761,9 @@ function buildReport(
   return lines.join("\n");
 }
 
-function writeReport(
-  models: ProbeModel[],
-  baseUrl: string,
-  account: AccountInfo | undefined,
-  accountError: string | undefined
-): string | null {
+function writeReport(models: ProbeModel[], trace: RunTrace): string | null {
   try {
-    writeFileSync(REPORT_PATH, buildReport(models, baseUrl, nowStamp(), account, accountError), "utf8");
+    writeFileSync(REPORT_PATH, buildReport(models, trace), "utf8");
     return REPORT_PATH;
   } catch {
     return null; // non-fatal: the report is an extra artifact, never blocks the connector
@@ -806,18 +987,25 @@ function writeAlbertConfig(
     throw new Error(`Failed to write pi config: ${(e as Error).message}`);
   }
 
-  // Post-write verification
+  // Post-write verification: the written list must EQUAL the probed list, id by id, in order,
+  // with no duplicate and no leftover — not merely contain the selected id.
   try {
     const modelsAfter = readJson<ModelsJson>(modelsPath, {});
     const settingsAfter = readJson<SettingsJson>(settingsPath, {});
     const albertAfter = modelsAfter.providers?.[PROVIDER_ID];
+    const written = isRecord(albertAfter) && Array.isArray(albertAfter.models) ? (albertAfter.models as unknown[]) : [];
+    const writtenIds = written.filter(isRecord).map((m) => m.id).filter((id): id is string => typeof id === "string");
+    const expectedIds = newModels.map((m) => m.id);
+    const sameList =
+      writtenIds.length === expectedIds.length &&
+      writtenIds.every((id, i) => id === expectedIds[i]) &&
+      new Set(writtenIds).size === writtenIds.length;
 
     const ok =
       isRecord(albertAfter) &&
       albertAfter.baseUrl === baseUrl &&
       albertAfter.api === "openai-completions" &&
-      Array.isArray(albertAfter.models) &&
-      albertAfter.models.some((m: any) => m.id === selectedId) &&
+      sameList &&
       settingsAfter.defaultProvider === PROVIDER_ID &&
       settingsAfter.defaultModel === selectedId;
 
@@ -922,16 +1110,20 @@ export default function (pi: ExtensionAPI) {
   pi.registerCommand(COMMAND_NAME, {
     description:
       "Self-contained Albert API (DINUM/Etalab, https://albert.api.etalab.gouv.fr) <> pi connector " +
-      "implemented entirely in TypeScript. It probes {baseUrl}/models directly, keeps only chat-capable " +
-      "models, shows a model picker below the prompt, then writes providers.albert into " +
-      "~/.pi/agent/models.json (providers.alan is left untouched) and defaultProvider/defaultModel into " +
-      "~/.pi/agent/settings.json (with .bak_yyyyMMdd_HHmmss backups), and hot-applies the selected " +
-      "model to the running session when possible. On every run it rewrites albert_models_report.txt " +
-      "(next to this extension) with the full model list and main properties — context window, max output " +
-      "tokens, vision, costs, aliases — plus the /me account and worst-case rate limits; the report never " +
-      "contains the API key. If no key is supplied, it reads ALBERT_API_KEY, then " +
-      "api_config.json next to this extension, then the existing providers.albert.apiKey in models.json. " +
-      "Keys supplied as an argument or entered interactively are saved to api_config.json. " +
+      "implemented entirely in TypeScript. It probes {baseUrl}/models directly and REBUILDS " +
+      "providers.albert.models from scratch on every run (no append, no stale model): duplicate ids, " +
+      "non-chat types and ids matching ALBERT_EXCLUDE_MODELS are dropped, a SHORTER list needs an " +
+      "interactive confirmation or ALBERT_ALLOW_SHRINK=1, and an empty/failed probe aborts before " +
+      "any write. It shows a model picker below the prompt (starting on the model currently wired for " +
+      "albert), writes providers.albert into ~/.pi/agent/models.json (providers.alan is left untouched) " +
+      "and defaultProvider/defaultModel into ~/.pi/agent/settings.json (with .bak_yyyyMMdd_HHmmss " +
+      "backups), and hot-applies the selected model to the running session when possible. AFTER a " +
+      "successful write it rewrites albert_models_report.txt (next to this extension) with the run " +
+      "trace — entries returned, duplicates/filters dropped, previous vs written count — plus context " +
+      "window, max output tokens, vision, costs, aliases, and the /me account with worst-case rate " +
+      "limits; the report never contains the API key. If no key is supplied, it reads ALBERT_API_KEY, " +
+      "then api_config.json next to this extension, then the existing providers.albert.apiKey in " +
+      "models.json. Keys supplied as an argument or entered interactively are saved to api_config.json. " +
       "Get a key at https://albert.playground.etalab.gouv.fr (page API Keys).",
     getArgumentCompletions: () => [],
     handler: async (args, ctx) => {
@@ -969,10 +1161,10 @@ export default function (pi: ExtensionAPI) {
         return extractModels(response);
       };
 
-      let models: ProbeModel[] | undefined;
+      let probe: ProbeResult | undefined;
 
       try {
-        models = await doProbe(apiKey);
+        probe = await doProbe(apiKey);
       } catch (e) {
         const status = (e as AlbertHttpError).status;
         const authRejected = status === 401 || status === 403;
@@ -990,7 +1182,7 @@ export default function (pi: ExtensionAPI) {
           apiKey = key.trim();
           keySource = "prompt";
           try {
-            models = await doProbe(apiKey);
+            probe = await doProbe(apiKey);
           } catch (e2) {
             throw new Error(`Albert API request failed after entering key: ${(e2 as Error).message}`);
           }
@@ -1023,7 +1215,7 @@ export default function (pi: ExtensionAPI) {
           apiKey = key.trim();
           keySource = "prompt";
           try {
-            models = await doProbe(apiKey);
+            probe = await doProbe(apiKey);
           } catch (e2) {
             throw new Error(`Albert API request failed after entering key: ${(e2 as Error).message}`);
           }
@@ -1032,7 +1224,7 @@ export default function (pi: ExtensionAPI) {
         }
       }
 
-      if (!models) {
+      if (!probe) {
         throw new Error("No models were retrieved from Albert API.");
       }
 
@@ -1041,17 +1233,35 @@ export default function (pi: ExtensionAPI) {
         saveStoredApiKey(apiKey);
       }
 
+      const models = probe.models; // fresh list: de-duplicated, filtered, replaced as a whole
       if (models.length === 0) {
         throw new Error("Albert /v1/models returned no chat-capable models.");
       }
 
       // Best-effort account info for the footer line + the report (never blocks the write).
-      const account = await fetchAccountInfo(baseUrl, apiKey);
-
-      // Write the non-secret model report (list + main properties) on every run.
-      const reportPath = writeReport(models, baseUrl, account, undefined);
+      const { account, error: accountError } = await fetchAccountInfo(baseUrl, apiKey);
 
       const agentDir = resolvePiAgentDir();
+      const previousIds = loadProviderModelIds(agentDir);
+      const previous = previousIds.length;
+      const deliberate = filteredIds(probe.filtered);
+      const explained = previousIds.filter((id) => deliberate.has(id)).length;
+
+      // List-hygiene gate: an unintended shrink is confirmed or forced, never written silently.
+      const shrink = await confirmShrink(ctx, previous, models.length, explained);
+      if (!shrink.ok) {
+        const line = `[${WIDGET_KEY}] ${shrink.reason}`;
+        if (ctx.hasUI) {
+          ctx.ui.notify(`/${COMMAND_NAME}: ${shrink.reason}`, "warning");
+          ctx.ui.setWidget(WIDGET_KEY, [line], { placement: "belowEditor" });
+        } else {
+          console.log(line);
+        }
+        return;
+      }
+      if (shrink.reason && ctx.hasUI) {
+        ctx.ui.notify(`/${COMMAND_NAME}: ${shrink.reason}`, "warning");
+      }
 
       // Start the picker on the model that is currently wired for albert, when there is one.
       let startIndex = 0;
@@ -1073,8 +1283,10 @@ export default function (pi: ExtensionAPI) {
             modelPicker(models, theme, kb, tui, startIndex, done)
         );
         if (modelIndex === undefined) {
-          const reportNote = reportPath ? ` — model report saved: ${reportPath}` : "";
-          ctx.ui.notify(`/${COMMAND_NAME}: cancelled — nothing written${reportNote}`, "warning");
+          ctx.ui.notify(
+            `/${COMMAND_NAME}: cancelled — nothing written (models.json unchanged, previous report kept)`,
+            "warning"
+          );
           return;
         }
       } else {
@@ -1086,7 +1298,7 @@ export default function (pi: ExtensionAPI) {
         throw new Error(`Selected model index ${modelIndex} is not in the probed model list.`);
       }
 
-      writeAlbertConfig(agentDir, baseUrl, apiKey, models, selected.id);
+      const write = writeAlbertConfig(agentDir, baseUrl, apiKey, models, selected.id);
 
       let applied = false;
       try {
@@ -1100,10 +1312,31 @@ export default function (pi: ExtensionAPI) {
         // Non-fatal: config is already written.
       }
 
+      // Report LAST: it is the trace of a COMPLETED write, never of an intention.
+      const trace: RunTrace = {
+        stamp: nowStamp(),
+        baseUrl,
+        rawCount: probe.rawCount,
+        duplicates: probe.duplicates,
+        filtered: probe.filtered,
+        previousCount: previous,
+        selectedId: selected.id,
+        applied,
+        modelsPath: write.modelsPath,
+        settingsPath: write.settingsPath,
+        backups: write.backups,
+        reportPath: null,
+        account,
+        accountError,
+      };
+      trace.reportPath = writeReport(models, trace);
+      const reportPath = trace.reportPath;
+
+      const delta = deltaText(previous, models.length);
       const reportNote = reportPath ? ` — report: ${reportPath}` : " — report: not saved";
       const resultLine = applied
-        ? `[${WIDGET_KEY}] Albert API active: ${selected.id} — no restart needed${reportNote}`
-        : `[${WIDGET_KEY}] Albert API config written: ${selected.id} — open /model to select${reportNote}`;
+        ? `[${WIDGET_KEY}] Albert API active: ${selected.id} — ${models.length} model(s) ${delta} — no restart needed${reportNote}`
+        : `[${WIDGET_KEY}] Albert API config written: ${selected.id} — ${models.length} model(s) ${delta} — open /model to select${reportNote}`;
 
       const infoParts: string[] = [];
       if (account?.email) infoParts.push(account.email);
@@ -1111,7 +1344,11 @@ export default function (pi: ExtensionAPI) {
       if (limitText) infoParts.push(limitText);
       const infoLine = infoParts.length > 0 ? `[${WIDGET_KEY}] key: ${infoParts.join(" · ")}` : undefined;
 
-      const lines = infoLine ? [resultLine, infoLine] : [resultLine];
+      const dropped = [
+        ...probe.duplicates.map((d) => `${d} (duplicate)`),
+        ...probe.filtered.map((f) => `${f} (filtered)`),
+      ];
+      const lines = [resultLine, ...(dropped.length > 0 ? [`[${WIDGET_KEY}] dropped: ${dropped.join(", ")}`] : []), ...(infoLine ? [infoLine] : [])];
 
       if (ctx.hasUI) {
         ctx.ui.setWidget(WIDGET_KEY, lines, { placement: "belowEditor" });

@@ -1,0 +1,4 @@
+# machine-local / personal data — never commit
+config.local.json
+__pycache__/
+*.pyc

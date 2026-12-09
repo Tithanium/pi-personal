@@ -1,11 +1,11 @@
-# pi-personal — git save of a full pi setup (pi v1.3.0)
+# pi-personal — git save of a full pi setup (pi v1.5.0)
 
 Snapshot of a working pi installation + personal configuration, taken **2026-10-19**
 from a Windows 11 machine (Node v24.13.1, npm 11.21.0, PowerShell 5.1, git 2.52).
 
 | Folder | Content |
 |---|---|
-| `harness/` | The pi program itself — npm package `@earendil-works/pi-coding-agent` **v1.3.0** + its **complete `node_modules` dependency tree** (15 047 files, ~106 MB, 78 top-level deps), incl. the `@earendil-works` scoped packages (`chord`, `pi-agent-core`, `pi-ai`, `pi-telemetry`, `pi-tui`). This is the **pristine published** 1.3.0 (no local patches — see Notes). |
+| `harness/` | The pi program itself — npm package `@earendil-works/pi-coding-agent` **v1.5.0** + its **complete `node_modules` dependency tree** (15 369 files, ~109 MB, 117 top-level deps), incl. the `@earendil-works` scoped packages (`chord`, `pi-agent-core`, `pi-ai`, `pi-telemetry`, `pi-tui`). This is the **pristine published** 1.5.0 (no local patches — see Notes). |
 | `dot-pi/agent/` | The personal configuration (a copy of `~/.pi/agent`): skills, agents, extensions, prompts, memory files, provider/model settings |
 | `dot-pi/rag/` | **The RAG process** — `config.json` (the live `~/.pi/rag/config.json`: `ragEnabled`, `trackedPaths` → what gets **indexed**, profiles, thresholds). The index itself is rebuilt, not shipped (see [RAG](#rag--the-process-config-committed-index-rebuilt)) |
 | `dot-pi/npm-manifest/` | `package.json` + `package-lock.json` + **`.npmrc`** (`legacy-peer-deps=true` — the flag the lock was generated under) of the pi package cache `~/.pi/agent/npm/` — `npm ci` reproduces the exact dependency tree (pi packages **and** the RAG native deps) without committing the 498 MB cache |
@@ -88,9 +88,9 @@ git clone https://github.com/Tithanium/pi-personal C:\pi-personal
 #  is byte-identical to the source machine's)
 cd C:\pi-personal\harness
 npm install -g .
-pi --version                 # expected: 1.3.0
+pi --version                 # expected: 1.5.0
 # zero-install sanity check (the shipped bundle is self-contained):
-node .\dist\bundle\cli.js --version   # also expected: 1.3.0
+node .\dist\bundle\cli.js --version   # also expected: 1.5.0
 
 # ── 2) Restore the personal configuration into ~/.pi ──────────────────────────
 # TWO CASES — the same three commands handle both:
@@ -474,10 +474,10 @@ exits 0, without it EUSAGE/exit 1).
 
 ## Notes
 
-- **The saved harness is the pristine published 1.3.0** — no local patches. The
+- **The saved harness is the pristine published 1.5.0** — no local patches. The
   earlier 0.86.1 save carried a local `/skill:` autocomplete fix in the bundle and
   in `pi-tui`; that fix was dropped when the source machine upgraded past 0.86.1
-  and is not part of 1.3.0. `harness/node_modules` also ships the per-platform
+  and is not part of 1.5.0. `harness/node_modules` also ships the per-platform
   `@esbuild/*` binaries (needed by pi's toolchain; the win32-x64 one is the one
   actually used).
 - **`pi-local-rag` is ENABLED by default** in this save (`settings.json` carries

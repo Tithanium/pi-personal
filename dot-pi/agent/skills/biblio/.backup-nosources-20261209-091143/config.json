@@ -1,0 +1,7 @@
+{
+  "email": "",
+  "institution": true,
+  "scihub": true,
+  "doi_engines": ["scholar", "crossref", "openalex", "pubmed", "semanticscholar"],
+  "default_dir": "C:/Users/connessn/Datas/02_RECHERCHE/00_Biblio/Fetched_auto"
+}

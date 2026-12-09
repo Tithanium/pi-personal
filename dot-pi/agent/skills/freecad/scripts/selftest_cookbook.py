@@ -1,5 +1,7 @@
 """Verify every API claim made in the freecad skill's cookbook, headless."""
+import os
 import sys
+import tempfile
 
 import FreeCAD
 import Part
@@ -123,12 +125,11 @@ ok("constraints readable", hasattr(sketch.Constraints[0], "Type"),
    sketch.Constraints[0].Type)
 
 # --- export ---
-step = r"C:\Users\connessn\AppData\Local\Temp\cookbook_probe.step"
-stl = r"C:\Users\connessn\AppData\Local\Temp\cookbook_probe.stl"
+step = os.path.join(tempfile.gettempdir(), "cookbook_probe.step")
+stl = os.path.join(tempfile.gettempdir(), "cookbook_probe.stl")
 Part.export([cut], step)
 import Mesh
 Mesh.export([cut], stl)
-import os
 ok("Part.export STEP writes", os.path.getsize(step) > 1000, os.path.getsize(step))
 ok("Mesh.export STL writes", os.path.getsize(stl) > 100, os.path.getsize(stl))
 
